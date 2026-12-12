@@ -3,7 +3,7 @@
 디따울림은 로컬 음악과 인터넷 라디오를 한곳에서 재생하는 Android 앱입니다. BitChord와 별도로 개발한 네이티브 Android 프로젝트입니다.
 
 - 앱 ID: `com.wavepocket.radio`
-- 현재 소스 버전: `1.0.14` (versionCode `18`)
+- 현재 소스 버전: `1.1.0` (versionCode `19`)
 - 최소 지원: Android 8.0 / API 26
 - 빌드 대상: Android SDK 36, JDK 17
 
@@ -30,6 +30,19 @@
 - 시트: 취침 타이머·플레이리스트·방송국 선택은 하단에서 올라오는 어두운 반투명 글래스 시트(`GlassSheet`)
 - 아이콘: `res/drawable-nodpi/ic_launcher_art.png` (풀블리드 아트) + 어댑티브 아이콘 그라데이션 배경
 - 스플래시: 앱 실행 시 아이콘이 발광하며 확대되고 약 1.2초 뒤 페이드아웃·축소되며 본 화면이 드러나는 Compose 애니메이션
+
+## 1.1 기능 업데이트 (2026-12)
+
+1차 글래스 UI 위에 청취 경험을 넓히는 기능 묶음을 별도 모듈로 추가했습니다.
+
+- **10밴드 이퀄라이저** (`AudioEqualizerManager.kt`): `android.media.audiofx.Equalizer`를 재생 서비스의 ExoPlayer 오디오 세션에 연결합니다. 기본·재즈·클래식·보컬·저음 강조 프리셋과 슬라이더 커스텀 곡선, `SharedPreferences` 저장. 기기가 5밴드처럼 적은 밴드를 제공하면 10밴드 곡선을 로그 주파수로 보간해 매핑하고, 이펙트를 만들 수 없는 기기·출력에서는 재생을 막지 않고 “미지원”으로 표시합니다.
+- **LP 턴테이블 모드** (`LpTurntableView.kt`): 재생 화면의 앨범 아트 카드를 탭하면 반투명 글래스 레코드·홈·톤암이 있는 LP 뷰로 바뀝니다. 재생 중에만 33⅓ 회전이 돌고, 톤암이 판 위로 내려옵니다.
+- **자연음 믹서** (`AmbientNoiseEngine.kt`): 외부 음원 파일 없이 `AudioTrack`으로 핑크/브라운 노이즈를 실시간 합성해 빗소리·파도·장작불을 음악 위에 겹칩니다. 레이어별 볼륨과 전체 볼륨을 따로 저장합니다.
+- **재생 속도·A-B 구간 반복** (`PlaybackSpeed.kt`): ExoPlayer `PlaybackParameters`로 0.8×·1.0×·1.25×·1.5× 재생, 재생 중 A 지점과 B 지점을 잡아 그 구간만 반복합니다.
+- **앱 내 청취 영수증** (`ListeningReceipt.kt`, `ListeningReceiptDialog.kt`): 5초 이상 들은 곡·방송을 기기에 기록해 “이번 달 / 전체” 많이 들은 TOP 20을 영수증 스타일 글래스 시트로 보여 주고 텍스트로 공유합니다.
+- **한글 태그 보정·JSON 백업** (`BackupAndTagUtils.kt`): CP949/EUC-KR 바이트를 라틴-1로 읽은 태그(`ÇÑ±Û`)와 UTF-8 바이트를 Windows 코드페이지로 읽은 태그(`í•œê¸€`)를 복구합니다. 방송국·FTP 서버·플레이리스트·즐겨찾기·예약·EQ 설정을 JSON으로 내보내고 불러옵니다. FTP 비밀번호는 Keystore에만 두고 백업에 넣지 않습니다.
+
+검증 도구: `tools/kotlin_syntax_check.py`(tree-sitter Kotlin 구문 검사), `tools/kotlin_import_check.py`(아이콘·Material3 import 점검). 단위 테스트는 `app/src/test/`에 추가했습니다.
 
 기본 방송국 목록은 비어 있습니다. 앱에 등록하는 방송은 사용자가 이용 허가를 확인한 방송만 사용해 주세요.
 

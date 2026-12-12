@@ -6,6 +6,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
@@ -43,6 +44,13 @@ class ScheduledPlaybackService : MediaSessionService() {
         castPlayer = CastPlayer.Builder(this)
             .setLocalPlayer(localPlayer)
             .build()
+        localPlayer.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                if (audioSessionId != 0) {
+                    AudioEqualizerManager.attach(this@ScheduledPlaybackService, audioSessionId)
+                }
+            }
+        })
         mediaSession = MediaSession.Builder(this, requireNotNull(castPlayer)).build()
         restoreSleepTimer()
     }
@@ -95,6 +103,7 @@ class ScheduledPlaybackService : MediaSessionService() {
     override fun onDestroy() {
         sleepTimerJob?.cancel()
         serviceScope.cancel()
+        AudioEqualizerManager.detach()
         mediaSession?.let { session ->
             session.player.release()
             session.release()

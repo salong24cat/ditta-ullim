@@ -1,0 +1,24 @@
+# Local machine configuration and secrets
+local.properties
+.env
+.env.*
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+
+# Gradle and Kotlin caches
+.gradle/
+.kotlin/
+
+# Build outputs
+**/build/
+*.apk
+*.aab
+
+# IDE and OS files
+.idea/
+*.iml
+.DS_Store
+Thumbs.db

@@ -106,6 +106,133 @@
 
   .wrap { width: 100%; max-width: var(--max); margin: 0 auto; padding: 0 22px; }
 
+  /* ══════════════════════════════════════════════════════
+     스플래시 인트로 — 아이콘이 크게 떠오르며 음파로 퍼지고,
+     부드럽게 사라지며 본 화면을 드러냅니다.
+     ══════════════════════════════════════════════════════ */
+  html.no-scroll { overflow: hidden; }
+
+  .splash {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    display: grid;
+    place-items: center;
+    background:
+      radial-gradient(55% 45% at 50% 42%, #1b0f2e 0%, #0b0715 58%, #08060f 100%);
+    transition: opacity .58s ease, filter .58s ease, transform .58s ease;
+    will-change: opacity, filter, transform;
+    cursor: pointer;
+  }
+
+  .splash.hide {
+    opacity: 0;
+    filter: blur(14px);
+    transform: scale(.955);
+    pointer-events: none;
+  }
+
+  .splash.gone { display: none; }
+
+  .splash-inner {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 26px;
+  }
+
+  .splash-glow {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 340px;
+    height: 340px;
+    margin: -170px 0 0 -170px;
+    border-radius: 50%;
+    background: conic-gradient(from 200deg,
+      rgba(255,95,162,0.55), rgba(160,107,255,0.5),
+      rgba(74,168,255,0.5), rgba(55,226,200,0.55), rgba(255,95,162,0.55));
+    filter: blur(52px);
+    opacity: 0;
+    animation: glowIn 1.5s ease forwards;
+  }
+
+  .splash-ring {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 150px;
+    height: 150px;
+    margin: -75px 0 0 -75px;
+    border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.32);
+    box-shadow: 0 0 20px rgba(55,226,200,0.25), inset 0 0 18px rgba(255,95,162,0.18);
+    opacity: 0;
+    animation: ripple 1.6s cubic-bezier(.2,.7,.3,1) forwards;
+  }
+
+  .splash-ring.r2 { animation-delay: .22s; }
+
+  .splash-icon {
+    position: relative;
+    width: 152px;
+    height: 152px;
+    border-radius: 34px;
+    display: block;
+    opacity: 0;
+    transform: scale(.72);
+    box-shadow: 0 26px 60px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.18);
+    animation: iconIn 1s cubic-bezier(.16,.86,.24,1) forwards;
+  }
+
+  .splash-word {
+    position: relative;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.42em;
+    text-transform: uppercase;
+    color: rgba(244,241,255,0.82);
+    opacity: 0;
+    animation: wordIn 1.1s ease .35s forwards;
+  }
+
+  @keyframes iconIn {
+    0%   { opacity: 0; transform: scale(.72); }
+    55%  { opacity: 1; transform: scale(1.035); }
+    100% { opacity: 1; transform: scale(1); }
+  }
+
+  @keyframes glowIn {
+    0%   { opacity: 0; transform: scale(.6); }
+    45%  { opacity: .62; }
+    100% { opacity: .48; transform: scale(1); }
+  }
+
+  @keyframes ripple {
+    0%   { opacity: .55; transform: scale(.55); border-width: 2px; }
+    70%  { opacity: .18; }
+    100% { opacity: 0; transform: scale(2.35); border-width: 1px; }
+  }
+
+  @keyframes wordIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  @media (max-width: 720px) {
+    .splash-icon { width: 124px; height: 124px; border-radius: 28px; }
+    .splash-ring { width: 124px; height: 124px; margin: -62px 0 0 -62px; }
+    .splash-word { font-size: 11.5px; letter-spacing: 0.36em; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .splash-icon, .splash-glow, .splash-ring, .splash-word { animation: none; opacity: 1; transform: none; }
+    .splash-ring { display: none; }
+    .splash { transition: opacity .3s ease; }
+    .splash.hide { filter: none; transform: none; }
+  }
+
   /* ── 상단 바 ─────────────────────────────────────────── */
   .topbar {
     display: flex;
@@ -1061,6 +1188,18 @@
 </style>
 </head>
 <body>
+
+<!-- 스플래시 인트로: 아이콘이 크게 떠올랐다가 부드럽게 사라집니다. 클릭·키 입력으로 건너뛸 수 있어요. -->
+<div class="splash" id="splash" aria-hidden="true">
+  <div class="splash-inner">
+    <span class="splash-glow"></span>
+    <span class="splash-ring"></span>
+    <span class="splash-ring r2"></span>
+    <img class="splash-icon" src="assets/icon-512.png" alt="" width="152" height="152">
+    <span class="splash-word">Ditta-Ullim</span>
+  </div>
+</div>
+
 <div class="bg" aria-hidden="true">
   <img src="assets/bg.jpg" alt="">
 </div>
@@ -1577,5 +1716,30 @@
     <a href="https://github.com/salong24cat/ditta-ullim" target="_blank" rel="noopener">GitHub 저장소</a>
   </footer>
 </div>
+
+<script>
+  /* 스플래시 인트로 — 약 1.4초 뒤 스스로 사라지고, 클릭·탭·키 입력이면 즉시 넘어갑니다. */
+  (function () {
+    var splash = document.getElementById('splash');
+    if (!splash) return;
+
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var finished = false;
+    document.documentElement.classList.add('no-scroll');
+
+    function finish() {
+      if (finished) return;
+      finished = true;
+      splash.classList.add('hide');
+      document.documentElement.classList.remove('no-scroll');
+      setTimeout(function () { splash.classList.add('gone'); }, 700);
+    }
+
+    splash.addEventListener('click', finish);
+    splash.addEventListener('touchstart', finish, { passive: true });
+    window.addEventListener('keydown', finish, { once: true });
+    setTimeout(finish, reduce ? 600 : 1400);
+  })();
+</script>
 </body>
 </html>

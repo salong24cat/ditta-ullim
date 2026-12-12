@@ -3117,7 +3117,7 @@ private fun FullPlayerView(
                         Column(Modifier.weight(1f)) {
                             Text("10밴드 이퀄라이저", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             Text(
-                                if (eqSupported) "재생 세션에 연결됨 · 밴드를 움직이면 커스텀으로 저장됩니다."
+                                if (eqSupported) "재생 세션에 연결됨 · 밴드를 움직이면 이퀄라이저가 켜지고 커스텀으로 저장됩니다."
                                 else "재생을 시작하면 연결됩니다. 기기·출력이 지원하지 않으면 설정만 저장됩니다.",
                                 color = Muted,
                                 fontSize = 11.sp,

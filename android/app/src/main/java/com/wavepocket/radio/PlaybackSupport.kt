@@ -23,6 +23,31 @@ internal data class PlaybackRequest(
 /** A playback problem with a message that is safe to show to the user. */
 internal class PlaybackFailure(message: String) : Exception(message)
 
+/**
+ * What the service is playing, remembered for the life of the process.
+ *
+ * The activity may be recreated (rotation, process kept alive in the background) and every UI-only
+ * state (title, artwork, current queue) is rebuilt with it. Keeping the request here means the mini
+ * player shows the right song again instead of "재생할 방송이나 음악을 선택하세요".
+ */
+internal object PlaybackMemory {
+    var lastRequest: PlaybackRequest? = null
+    var lastPlaylist: List<LocalTrack> = emptyList()
+    var lastPlaylistStartId: String? = null
+
+    fun rememberRequest(request: PlaybackRequest) {
+        lastRequest = request
+        lastPlaylist = emptyList()
+        lastPlaylistStartId = null
+    }
+
+    fun rememberPlaylist(tracks: List<LocalTrack>, startTrackId: String?) {
+        lastRequest = null
+        lastPlaylist = tracks
+        lastPlaylistStartId = startTrackId
+    }
+}
+
 /** Refreshes a persisted SAF read grant for a content:// audio document. */
 internal fun persistReadPermission(context: Context, uri: Uri) {
     if (!uri.scheme.equals("content", true)) return

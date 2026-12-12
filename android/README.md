@@ -3,7 +3,7 @@
 디따울림은 로컬 음악과 인터넷 라디오를 한곳에서 재생하는 Android 앱입니다. BitChord와 별도로 개발한 네이티브 Android 프로젝트입니다.
 
 - 앱 ID: `com.wavepocket.radio`
-- 현재 소스 버전: `1.1.1` (versionCode `20`)
+- 현재 소스 버전: `1.1.2` (versionCode `21`)
 - 최소 지원: Android 8.0 / API 26
 - 빌드 대상: Android SDK 36, JDK 17
 
@@ -42,7 +42,7 @@
 - **앱 내 청취 영수증** (`ListeningReceipt.kt`, `ListeningReceiptDialog.kt`): 5초 이상 들은 곡·방송을 기기에 기록해 “이번 달 / 전체” 많이 들은 TOP 20을 영수증 스타일 글래스 시트로 보여 주고 텍스트로 공유합니다.
 - **한글 태그 보정·JSON 백업** (`BackupAndTagUtils.kt`): CP949/EUC-KR 바이트를 라틴-1로 읽은 태그(`ÇÑ±Û`)와 UTF-8 바이트를 Windows 코드페이지로 읽은 태그(`í•œê¸€`)를 복구합니다. 방송국·FTP 서버·플레이리스트·즐겨찾기·예약·EQ 설정을 JSON으로 내보내고 불러옵니다. FTP 비밀번호는 Keystore에만 두고 백업에 넣지 않습니다.
 
-검증 도구: `tools/kotlin_syntax_check.py`(tree-sitter Kotlin 구문 검사), `tools/kotlin_import_check.py`(아이콘·Material3 import 점검). 단위 테스트는 `app/src/test/`에 추가했습니다.
+검증 도구: `tools/kotlin_syntax_check.py`(tree-sitter Kotlin 구문 검사), `tools/kotlin_import_check.py`(아이콘·Material3 import 점검), `tools/kotlin_local_function_order.py`(지역 함수 선언 순서 점검). 단위 테스트는 `app/src/test/`에 추가했습니다.
 
 ## 1.1.1 재생·화면 수정 (2026-12-13)
 
@@ -56,6 +56,18 @@
 - **버튼 터치 영역**: 48dp 최소 터치 영역이 겹치던 작은 아이콘 버튼을 정확한 크기의 `TapIcon`으로 바꿔 미니 플레이어·방송국 행·목록 행의 오터치를 없앴습니다.
 
 기본 방송국 목록은 비어 있습니다. 앱에 등록하는 방송은 사용자가 이용 허가를 확인한 방송만 사용해 주세요.
+
+## 1.1.2 컴파일·실사용 버그 수정 (2026-12-13)
+
+- **컴파일 오류 수정**: `buildPlaybackItem`이 호출하던 지역 함수 `ensureLocalFileReadable`가 선언보다 위에서 호출되어 빌드가 실패했습니다. 파일 수준 함수 `resolveReadableLocalUri`로 옮겨 선언 순서와 무관하게 동작하도록 했고, 같은 유형의 오류를 잡는 `tools/kotlin_local_function_order.py` 검사를 추가해 0건을 확인했습니다.
+- **삼성 내 파일에서 불러온 곡 재생** (`AudioImport.kt`): 삼성 내 파일 등 일부 문서 제공자는 `takePersistableUriPermission`을 지원하지 않아, 앱을 다시 켜면 저장해 둔 `content://` URI가 열리지 않았습니다. 이제 선택한 파일을 `filesDir/imported_audio/`로 복사해 그 사본을 재생하고, 이전 버전이 저장한 `content://` 곡도 읽을 수 있을 때 사본으로 자동 이전합니다. 태그를 읽지 못하면 파일명으로 곡을 추가합니다.
+- **이퀄라이저 실제 적용** (`AudioEqualizerManager.kt`, `ScheduledPlaybackService.kt`): 오디오 세션 ID가 확정되는 `onAudioSessionIdChanged`·`STATE_READY`·재생 시작 시점과 1.5초 주기 재시도에서 `android.media.audiofx.Equalizer`를 실제 세션에 붙입니다. 밴드를 움직이거나 프리셋을 고르면 이펙트가 켜지고 밴드 레벨이 즉시 반영됩니다.
+- **백업 내보내기·불러오기** (`BackupAndTagUtils.kt`, 설정 화면): 결과 안내가 설정 탭에 표시되지 않아 아무 일도 일어나지 않은 것처럼 보였습니다. 설정 탭에 안내 줄과 Toast를 추가하고, SAF 쓰기가 거부되면 앱 전용 폴더에 저장하며, 불러오기 파일 선택은 모든 파일을 고를 수 있게 했습니다. 복원 후 첫 플레이리스트를 선택 상태로 맞춥니다.
+- **스피커 연결 시 무음** (`ScheduledPlaybackService.kt`): 오디오 장치가 추가·제거되면 `AudioDeviceCallback`으로 오디오 속성을 다시 적용해 새 출력으로 라우팅하고, 중단된 페이드로 0이 된 볼륨을 복원합니다. 앱에서도 같은 상황을 감지해 볼륨을 되돌립니다.
+- **다음 곡·이전 곡·셔플**: 곡을 탭하면 그 곡부터 플레이리스트 전체를 재생하도록 바꿔 대기열을 만들고, 다음/이전 버튼이 대기열 끝에서 순환하며, 앞부분에서 누르면 다시 시작합니다. 셔플은 대기열이 1곡이어도 켜집니다.
+- **앨범 아트 영구 캐시** (`ArtworkLoader.kt`): 내장·폴더 커버를 `filesDir/artwork_cache/`에 저장해, 앱을 다시 켜거나 문서 권한이 만료돼도 목록·미니 플레이어·풀 플레이어에 즉시 표시합니다.
+- **가독성**: 네 가지 테마의 보조 텍스트 색을 밝히고, 재생 화면의 안내 라벨·목록 순번·플레이스홀더 아이콘의 투명도를 올렸으며, 다이얼로그 입력 필드의 테두리·라벨 색을 밝혔다.
+- **재생 안정성**: 액티비티가 백그라운드로 갈 때 컨트롤러를 해제하지 않아 재생 정보가 초기화되지 않고, 다시 돌아왔을 때 서비스 상태에서 곡·아트워크·대기열을 복원합니다. 시크 시 위치를 즉시 반영하고, 페이드가 중단돼도 볼륨이 0으로 남지 않습니다.
 
 ## 빌드
 

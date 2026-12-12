@@ -1,7 +1,11 @@
 package com.wavepocket.radio
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import androidx.media3.cast.CastPlayer
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -21,14 +25,31 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 class ScheduledPlaybackService : MediaSessionService() {
     private var castPlayer: CastPlayer? = null
+    private var localPlayer: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var sleepTimerJob: Job? = null
+
+    private val audioManager: AudioManager by lazy {
+        getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+
+    /**
+     * The phone's speaker, a Bluetooth speaker, a USB DAC or wired headphones were plugged in or
+     * removed. Android moves the output itself, but ExoPlayer can stay stuck on the previous route
+     * (silent speaker) or keep a volume left behind by an interrupted fade, so both are re-asserted.
+     */
+    private val deviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = onOutputRouteChanged()
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = onOutputRouteChanged()
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -46,31 +67,42 @@ class ScheduledPlaybackService : MediaSessionService() {
             .setUserAgent(RADIO_USER_AGENT)
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(DefaultDataSource.Factory(this, httpDataSourceFactory))
-        val localPlayer = ExoPlayer.Builder(this)
+        val player = ExoPlayer.Builder(this)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setHandleAudioBecomingNoisy(true)
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
             .apply {
                 volume = initialVolume
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(C.USAGE_MEDIA)
-                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                        .build(),
-                    true
-                )
+                setAudioAttributes(playbackAudioAttributes(), true)
             }
+        localPlayer = player
         castPlayer = CastPlayer.Builder(this)
-            .setLocalPlayer(localPlayer)
+            .setLocalPlayer(player)
             .build()
-        localPlayer.addListener(object : Player.Listener {
+        player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                if (audioSessionId != 0) {
-                    AudioEqualizerManager.attach(this@ScheduledPlaybackService, audioSessionId)
-                }
+                attachEqualizer(audioSessionId)
+            }
+
+            // The session id is often only final once the first audio track exists; retry here.
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) attachEqualizer(player.audioSessionId)
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) attachEqualizer(player.audioSessionId)
             }
         })
+        // Some devices create the audio session late (or recreate it after a route change), so keep
+        // asking for a while while the equalizer is switched on.
+        serviceScope.launch {
+            while (isActive) {
+                delay(1_500)
+                if (AudioEqualizerManager.needsAttach) attachEqualizer(localPlayer?.audioSessionId ?: 0)
+            }
+        }
+        runCatching { audioManager.registerAudioDeviceCallback(deviceCallback, null) }
         val sessionActivity = PendingIntent.getActivity(
             this,
             0,
@@ -81,6 +113,36 @@ class ScheduledPlaybackService : MediaSessionService() {
             .setSessionActivity(sessionActivity)
             .build()
         restoreSleepTimer()
+    }
+
+    private fun playbackAudioAttributes(): AudioAttributes =
+        AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
+    private fun attachEqualizer(audioSessionId: Int) {
+        if (audioSessionId <= 0) return
+        runCatching { AudioEqualizerManager.attach(this, audioSessionId) }
+    }
+
+    private fun onOutputRouteChanged() {
+        val player = localPlayer ?: return
+        runCatching { player.setAudioAttributes(playbackAudioAttributes(), true) }
+        val preferred = normalizedPlaybackVolume(
+            runCatching {
+                getSharedPreferences(PLAYBACK_VOLUME_PREFS, MODE_PRIVATE)
+                    .getFloat(PLAYBACK_VOLUME_KEY, DEFAULT_PLAYBACK_VOLUME)
+            }.getOrNull()
+        )
+        val current = runCatching { player.volume }.getOrDefault(1f)
+        if (current <= 0.02f && preferred > 0.02f) {
+            runCatching { player.volume = preferred }
+        }
+        if (player.playWhenReady && player.playbackState == Player.STATE_READY) {
+            runCatching { player.play() }
+        }
+        attachEqualizer(runCatching { player.audioSessionId }.getOrDefault(0))
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -132,6 +194,7 @@ class ScheduledPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         sleepTimerJob?.cancel()
+        runCatching { audioManager.unregisterAudioDeviceCallback(deviceCallback) }
         serviceScope.cancel()
         AudioEqualizerManager.detach()
         mediaSession?.let { session ->
@@ -140,6 +203,7 @@ class ScheduledPlaybackService : MediaSessionService() {
         }
         mediaSession = null
         castPlayer = null
+        localPlayer = null
         super.onDestroy()
     }
 

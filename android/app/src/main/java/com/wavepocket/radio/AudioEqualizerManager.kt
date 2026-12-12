@@ -84,6 +84,7 @@ object AudioEqualizerManager {
     private var enabled: Boolean = false
     private var preset: EqualizerPreset = EqualizerPreset.FLAT
     private var gains: List<Float> = equalizerPresetGains(EqualizerPreset.FLAT)
+    private var lastSessionId: Int = 0
 
     val isSupported: Boolean
         @Synchronized get() = supported
@@ -100,13 +101,21 @@ object AudioEqualizerManager {
     val currentDeviceBands: Int
         @Synchronized get() = deviceBands
 
+    /** True while there is no live effect although a session has been seen: the service retries. */
+    val needsAttach: Boolean
+        @Synchronized get() = enabled && equalizer == null && lastSessionId > 0
+
+    val attachedSession: Int
+        @Synchronized get() = attachedSessionId
+
     /** Attaches to the ExoPlayer audio session, re-using an existing effect for the same session. */
     @Synchronized
     fun attach(context: Context, audioSessionId: Int): Boolean {
-        loadSettings(context)
         if (audioSessionId <= 0) {
             return false
         }
+        lastSessionId = audioSessionId
+        loadSettings(context)
         if (equalizer != null && attachedSessionId == audioSessionId) {
             applyGains()
             supported = true
@@ -123,6 +132,7 @@ object AudioEqualizerManager {
         attachedSessionId = audioSessionId
         supported = true
         deviceBands = runCatching { created.numberOfBands.toInt() }.getOrDefault(0)
+        // The effect starts disabled on some devices; push the saved curve and switch together.
         applyGains()
         return true
     }
@@ -140,7 +150,10 @@ object AudioEqualizerManager {
     @Synchronized
     fun setEnabled(context: Context, value: Boolean) {
         enabled = value
-        runCatching { equalizer?.setEnabled(value) }.onFailure { Log.w(TAG, "setEnabled failed", it) }
+        // Re-push the whole curve: an effect that gets created later (or re-created after a route
+        // change) must start with the listener's band levels instead of the device defaults.
+        // A no-op while nothing is attached; attach() applies the same state once it can.
+        applyGains()
         saveSettings(context)
     }
 
@@ -148,6 +161,9 @@ object AudioEqualizerManager {
     fun selectPreset(context: Context, value: EqualizerPreset) {
         preset = value
         if (value != EqualizerPreset.CUSTOM) gains = equalizerPresetGains(value)
+        // Choosing a curve is a request to hear it, even when no effect is attached yet: switching
+        // on here is what makes the sliders audible instead of decorative.
+        enabled = true
         applyGains()
         saveSettings(context)
     }
@@ -159,6 +175,8 @@ object AudioEqualizerManager {
         updated[index] = if (gainDb.isFinite()) gainDb.coerceIn(EQUALIZER_MIN_GAIN_DB, EQUALIZER_MAX_GAIN_DB) else 0f
         gains = updated
         preset = EqualizerPreset.CUSTOM
+        // Touching a band switches the equalizer on; the switch in the sheet can still turn it off.
+        enabled = true
         applyGains()
         saveSettings(context)
     }
@@ -206,7 +224,11 @@ object AudioEqualizerManager {
                 val millibels = (mapped[index] * 100f).roundToInt().coerceIn(minLevel, maxLevel)
                 effect.setBandLevel(index.toShort(), millibels.toShort())
             }
+            // Bands first, then the switch, so enabling never sounds like an unexpected jump.
             effect.setEnabled(enabled)
+            if (effect.enabled != enabled) {
+                runCatching { effect.enabled = enabled }
+            }
             supported = true
         }.onFailure {
             supported = false

@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.widget.Toast
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -217,10 +218,12 @@ private data class UiPalette(
 )
 
 private fun paletteFor(theme: VisualTheme): UiPalette = when (theme) {
-    VisualTheme.CLEAN -> UiPalette(theme, Color(0xFF06070C), Color(0xFF101322), Color(0xFF1B1F31), Color(0xFFA98BFF), Color(0xFF4FE3C1), Color(0xFFF777AE), Color(0xFF9A9DB4), Color(0xFFF6F4FF), Color(0xFF2B2F45))
-    VisualTheme.SOFT_NEO -> UiPalette(theme, Color(0xFF17191F), Color(0xFF252832), Color(0xFF343945), Color(0xFFC9F36A), Color(0xFFAFBCFF), Color(0xFFFFD45C), Color(0xFFAEB3BF), Color(0xFFF7F7F1), Color(0xFF4D5360))
-    VisualTheme.MEMPHIS -> UiPalette(theme, Color(0xFF191922), Color(0xFF272738), Color(0xFF39394D), Color(0xFFFF6D72), Color(0xFFA9B4FF), Color(0xFFFFDE59), Color(0xFFB5B6C7), Color(0xFFFFFCF4), Color(0xFFFFDE59))
-    VisualTheme.ARCADE -> UiPalette(theme, Color(0xFF071C24), Color(0xFF0D3540), Color(0xFF1A5360), Color(0xFFFF4FA3), Color(0xFF28D8D2), Color(0xFFF5EE58), Color(0xFFA9CDD0), Color(0xFFF4FCF7), Color(0xFF28D8D2))
+    // Muted tones were too dim on the translucent glass (10~12sp text read as gray smears):
+    // every palette now keeps secondary text above roughly 7:1 against its backdrop.
+    VisualTheme.CLEAN -> UiPalette(theme, Color(0xFF06070C), Color(0xFF101322), Color(0xFF1B1F31), Color(0xFFA98BFF), Color(0xFF4FE3C1), Color(0xFFF777AE), Color(0xFFBCC1D6), Color(0xFFF6F4FF), Color(0xFF2B2F45))
+    VisualTheme.SOFT_NEO -> UiPalette(theme, Color(0xFF17191F), Color(0xFF252832), Color(0xFF343945), Color(0xFFC9F36A), Color(0xFFAFBCFF), Color(0xFFFFD45C), Color(0xFFC7CCD8), Color(0xFFF7F7F1), Color(0xFF4D5360))
+    VisualTheme.MEMPHIS -> UiPalette(theme, Color(0xFF191922), Color(0xFF272738), Color(0xFF39394D), Color(0xFFFF6D72), Color(0xFFA9B4FF), Color(0xFFFFDE59), Color(0xFFCFD0E0), Color(0xFFFFFCF4), Color(0xFFFFDE59))
+    VisualTheme.ARCADE -> UiPalette(theme, Color(0xFF071C24), Color(0xFF0D3540), Color(0xFF1A5360), Color(0xFFFF4FA3), Color(0xFF28D8D2), Color(0xFFF5EE58), Color(0xFFC4E3E6), Color(0xFFF4FCF7), Color(0xFF28D8D2))
 }
 
 private val LocalThemePalette = staticCompositionLocalOf { paletteFor(VisualTheme.CLEAN) }
@@ -241,6 +244,20 @@ internal val OutlineColor: Color @Composable get() = LocalThemePalette.current.o
 private val GlassBase = Color(0xFF0B0E18)
 private val GlassDialogBase = Color(0xEE0C0F1C)
 private val GlassDialogShape = RoundedCornerShape(26.dp)
+
+/** Field colours for dialogs on the near-black glass sheet: brighter borders and labels. */
+@Composable
+private fun dialogFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = Accent.copy(alpha = 0.75f),
+    unfocusedBorderColor = Color.White.copy(alpha = 0.30f),
+    focusedTextColor = TextPrimary,
+    unfocusedTextColor = TextPrimary,
+    focusedLabelColor = Accent,
+    unfocusedLabelColor = Muted,
+    focusedPlaceholderColor = Muted,
+    unfocusedPlaceholderColor = Muted,
+    cursorColor = Accent
+)
 
 private fun glassDialogModifier(): Modifier = Modifier.border(
     1.dp,
@@ -784,7 +801,10 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
-        connectController()
+        // Keep the controller across a short background trip: releasing it in onStop() tore the UI
+        // down to "재생 서비스를 연결하고 있어요" and threw away the mini player while audio kept
+        // playing. It is released with the activity instead.
+        if (castPlayer == null) connectController()
     }
 
     private fun connectController() {
@@ -817,11 +837,11 @@ class MainActivity : FragmentActivity() {
         if (!isFinishing && !isDestroyed) connectController()
     }
 
-    override fun onStop() {
+    override fun onDestroy() {
         controllerFuture = null
         castPlayer?.release()
         castPlayer = null
-        super.onStop()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -970,6 +990,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
     var queuePosition by remember { mutableStateOf(0) }
     var queueCount by remember { mutableStateOf(0) }
     var currentTrackId by remember { mutableStateOf<String?>(null) }
+    var fadeInFlight by remember { mutableStateOf(false) }
     var isShuffleEnabled by remember { mutableStateOf(player.shuffleModeEnabled) }
     var repeatMode by remember { mutableStateOf(player.repeatMode) }
     val volumePreferences = remember { context.getSharedPreferences(PLAYBACK_VOLUME_PREFS, Context.MODE_PRIVATE) }
@@ -1148,6 +1169,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
      */
     suspend fun fadeInAfterBuffering(seconds: Int) {
         if (seconds <= 0) return
+        fadeInFlight = true
         try {
             var waited = 0
             while (player.playbackState == Player.STATE_BUFFERING && waited < 8_000) {
@@ -1156,6 +1178,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             }
             fadeTo(1f, seconds)
         } finally {
+            fadeInFlight = false
             val localVolume = runCatching { player.volume }.getOrDefault(1f)
             val info = runCatching { player.deviceInfo }.getOrNull()
             val remoteQuiet = info != null &&
@@ -1211,39 +1234,13 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                     ?: createMediaItem(Uri.fromFile(file).toString(), request.title, request.artist, request.artwork, request.trackId.orEmpty())
             }
             else -> {
-                ensureLocalFileReadable(uri, request.title)
+                // Never hand ExoPlayer a URI that may already be dead (expired SAF grant).
+                val localUri = resolveReadableLocalUri(context, uri, request.title)
                 val published = if (castingNow()) {
-                    withContext(Dispatchers.IO) { runCatching { mediaServer.publish(uri, request.mimeType) }.getOrNull() }
+                    withContext(Dispatchers.IO) { runCatching { mediaServer.publish(localUri, request.mimeType) }.getOrNull() }
                 } else null
                 published?.let { createMediaItem(it, request.title, request.artist, request.artwork, request.trackId.orEmpty()) }
-                    ?: createMediaItem(uri.toString(), request.title, request.artist, request.artwork, request.trackId.orEmpty())
-            }
-        }
-    }
-
-    /** Verifies a local file can be opened before playback and refreshes SAF read permission. */
-    suspend fun ensureLocalFileReadable(uri: Uri, label: String) {
-        val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
-        if (scheme == "file") {
-            val file = uri.path?.takeIf(String::isNotBlank)?.let(::File)
-            if (file == null || !file.isFile || file.length() <= 0L) {
-                throw PlaybackFailure("'$label' 파일을 열 수 없습니다. 파일이 이동되었거나 삭제되었습니다.")
-            }
-            return
-        }
-        withContext(Dispatchers.IO) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            val readable = runCatching {
-                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length >= 0L } ?: false
-            }.getOrDefault(false) || runCatching {
-                context.contentResolver.openInputStream(uri)?.use { stream -> stream.read(); true } ?: false
-            }.getOrDefault(false)
-            if (!readable) {
-                throw PlaybackFailure(
-                    "'$label' 파일에 접근할 수 없습니다. 파일이 이동·삭제되었거나 저장 권한이 만료되었습니다. '음악' 탭에서 파일을 다시 추가해 주세요."
-                )
+                    ?: createMediaItem(localUri.toString(), request.title, request.artist, request.artwork, request.trackId.orEmpty())
             }
         }
     }
@@ -1252,6 +1249,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         val request = PlaybackRequest(uri, title, artist, station, artwork, mimeType, trackId)
         lastPlaybackRequest = request
         lastPlaylistTracks = emptyList()
+        PlaybackMemory.rememberRequest(request)
         failedTrackId = null
         scope.launch {
             playerError = null
@@ -1297,10 +1295,11 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         }
     }
 
-    fun playPlaylist(tracks: List<LocalTrack>) {
+    fun playPlaylist(tracks: List<LocalTrack>, startTrackId: String? = null) {
         if (tracks.isEmpty()) return
         lastPlaybackRequest = null
         lastPlaylistTracks = tracks
+        PlaybackMemory.rememberPlaylist(tracks, startTrackId)
         failedTrackId = null
         scope.launch {
             playerError = null
@@ -1328,11 +1327,14 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                 isPlaying = false
                 return@launch
             }
+            // Start on the tapped song, not on track 1 of the list.
+            val requested = startTrackId?.let { id -> playedTracks.indexOfFirst { it.id == id } } ?: -1
+            val startIndex = requested.coerceIn(0, items.size - 1)
             val fadeSeconds = data.fadeSeconds
             try {
                 if (player.isPlaying && fadeSeconds > 0) fadeTo(0f, fadeSeconds)
                 val targetVolume = preferredVolume
-                player.setMediaItems(items)
+                player.setMediaItems(items, startIndex, 0L)
                 applyOutputVolume(if (fadeSeconds > 0) 0f else targetVolume)
                 player.prepare()
                 player.playWhenReady = true
@@ -1346,17 +1348,67 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             if (fadeSeconds > 0) {
                 scope.launch { fadeInAfterBuffering(fadeSeconds) }
             }
-            val firstPlayed = playedTracks.first()
+            val firstPlayed = playedTracks[startIndex]
             activeStation = null
             currentTrackId = firstPlayed.id
             nowTitle = firstPlayed.title
             nowArtist = firstPlayed.artist
             artworkBytes = withContext(Dispatchers.IO) {
-                runCatching { readArtwork(context, Uri.parse(firstPlayed.uri)) }.getOrNull()
+                runCatching { readArtwork(context, firstPlayed.uri, firstPlayed.id) }.getOrNull()
             }
             if (skipped > 0) {
                 notice = "${skipped}개 파일을 건너뛰었습니다. ${firstFailure.orEmpty()}".trim()
             }
+        }
+    }
+
+    /** Live radio is one endless item: skipping would only reconnect, so explain that instead. */
+    fun skipBlockedByLiveRadio(): Boolean {
+        if (player.mediaItemCount > 1 || activeStation == null) return false
+        notice = "인터넷 라디오는 다음 곡·이전 곡으로 넘길 수 없습니다. 음악 탭에서 곡을 골라 주세요."
+        return true
+    }
+
+    /** Next track — wraps around the queue so the button always does something visible. */
+    fun skipToNextTrack() {
+        if (player.mediaItemCount <= 0) {
+            notice = "재생할 곡이나 방송을 먼저 선택해 주세요."
+            return
+        }
+        if (skipBlockedByLiveRadio()) return
+        runCatching {
+            if (player.hasNextMediaItem()) player.seekToNextMediaItem() else player.seekToDefaultPosition(0)
+            player.play()
+        }
+        playPositionMs = 0L
+    }
+
+    /** Previous track — at the first song, or after a few seconds, it restarts the current one. */
+    fun skipToPreviousTrack() {
+        if (player.mediaItemCount <= 0) {
+            notice = "재생할 곡이나 방송을 먼저 선택해 주세요."
+            return
+        }
+        if (skipBlockedByLiveRadio()) return
+        val position = runCatching { player.currentPosition }.getOrDefault(0L)
+        runCatching {
+            when {
+                position > 3_000L -> player.seekTo(0L)
+                player.hasPreviousMediaItem() -> player.seekToPreviousMediaItem()
+                else -> player.seekToDefaultPosition(player.mediaItemCount - 1)
+            }
+            player.play()
+        }
+        playPositionMs = 0L
+    }
+
+    fun toggleShuffle() {
+        runCatching { player.shuffleModeEnabled = !player.shuffleModeEnabled }
+        isShuffleEnabled = player.shuffleModeEnabled
+        notice = if (isShuffleEnabled) {
+            if (player.mediaItemCount > 1) "셔플 재생을 켰습니다." else "셔플을 켰습니다. 플레이리스트를 재생하면 순서가 섞입니다."
+        } else {
+            "셔플 재생을 껐습니다."
         }
     }
 
@@ -1419,7 +1471,17 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                 val remote = deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
                 val wasCasting = isCasting
                 isCasting = remote
-                if (remote == wasCasting) return
+                isPlaying = player.isPlaying
+                if (remote == wasCasting) {
+                    // Same routing kind, different device (a speaker was plugged in or paired while
+                    // playing). Android moves the audio itself, but a volume left at 0 by an
+                    // interrupted fade would keep the new speaker silent, so restore it.
+                    val current = runCatching { player.volume }.getOrDefault(1f)
+                    if (!remote && current <= 0.02f && preferredVolume > 0.02f) {
+                        applyOutputVolume(preferredVolume)
+                    }
+                    return
+                }
                 if (!player.isPlaying) return
                 // The new output needs its own item: local files must be republished as LAN URLs for a
                 // Cast receiver, and a Cast item must go back to a direct content Uri on the phone.
@@ -1429,7 +1491,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                     delay(500)
                     when {
                         request != null -> playMedia(request.uri, request.title, request.artist, request.station, request.artwork, request.mimeType, request.trackId)
-                        playlist.isNotEmpty() -> playPlaylist(playlist)
+                        playlist.isNotEmpty() -> playPlaylist(playlist, PlaybackMemory.lastPlaylistStartId ?: currentTrackId)
                         else -> Unit
                     }
                 }
@@ -1444,12 +1506,14 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val id = mediaItem?.mediaId?.takeIf { mediaId -> dataState.value.tracks.any { it.id == mediaId } }
                 currentTrackId = id
+                playPositionMs = 0L
                 val track = id?.let { trackId -> dataState.value.tracks.firstOrNull { it.id == trackId } } ?: return
                 nowTitle = track.title
                 nowArtist = track.artist
                 scope.launch {
                     artworkBytes = withContext(Dispatchers.IO) {
-                        runCatching { ArtworkLoader.load(context, Uri.parse(track.uri)) }.getOrNull()
+                        // Disk cache first: the cover is back instantly even if the file grant expired.
+                        ArtworkLoader.cached(context, track.id) ?: runCatching { readArtwork(context, track.uri, track.id) }.getOrNull()
                     }
                 }
             }
@@ -1508,6 +1572,45 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         }
     }
 
+    LaunchedEffect(player) {
+        // The controller is rebuilt when the activity is recreated, so seed the mini player from the
+        // service/session instead of showing an empty "곡을 선택하세요" while audio keeps playing.
+        val restoredId = runCatching { player.currentMediaItem?.mediaId }.getOrNull()
+        val restoredTrack = restoredId?.let { id -> dataState.value.tracks.firstOrNull { it.id == id } }
+        if (restoredTrack != null) {
+            currentTrackId = restoredTrack.id
+            nowTitle = restoredTrack.title
+            nowArtist = restoredTrack.artist
+            artworkBytes = withContext(Dispatchers.IO) {
+                runCatching { readArtwork(context, restoredTrack.uri, restoredTrack.id) }.getOrNull()
+            }
+        } else {
+            val metadata = runCatching { player.mediaMetadata }.getOrNull()
+            val restoredTitle = metadata?.title?.toString()?.takeIf { it.isNotBlank() }
+            if (restoredTitle != null) {
+                nowTitle = restoredTitle
+                nowArtist = metadata?.artist?.toString().orEmpty()
+                metadata?.artworkData?.let { artworkBytes = it }
+            } else {
+                PlaybackMemory.lastRequest?.let { request ->
+                    nowTitle = request.title
+                    nowArtist = request.artist
+                    artworkBytes = request.artwork
+                }
+            }
+        }
+        lastPlaybackRequest = PlaybackMemory.lastRequest
+        lastPlaylistTracks = PlaybackMemory.lastPlaylist
+        if (PlaybackMemory.lastRequest?.station != null) activeStation = PlaybackMemory.lastRequest?.station
+        isPlaying = player.isPlaying
+        queueCount = runCatching { player.mediaItemCount.coerceAtLeast(0) }.getOrDefault(0)
+        queuePosition = runCatching { (player.currentMediaItemIndex + 1).coerceAtLeast(1) }.getOrDefault(1)
+        isShuffleEnabled = player.shuffleModeEnabled
+        repeatMode = player.repeatMode
+        playDurationMs = runCatching { player.duration.takeIf { it > 0L } ?: 0L }.getOrDefault(0L)
+        playPositionMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+    }
+
     LaunchedEffect(player, isCasting) {
         applyOutputVolume(preferredVolume)
         while (true) {
@@ -1527,6 +1630,12 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             }
             if (player.isPlaying) receiptTracker.update(nowTitle, nowArtist, activeStation != null) else receiptTracker.flush()
             eqSupported = AudioEqualizerManager.isSupported
+            // A cancelled crossfade (device switched, screen closed) can leave the output at 0:
+            // never let that turn into a silent player with a running progress bar.
+            if (!fadeInFlight && player.isPlaying && outputVolume <= 0.02f && preferredVolume > 0.02f) {
+                applyOutputVolume(preferredVolume)
+                outputVolume = preferredVolume
+            }
             val storedDeadline = runCatching { volumePreferences.getLong(SLEEP_TIMER_DEADLINE_KEY, 0L) }.getOrDefault(0L)
             if (sleepTimerDeadlineMs > 0L && storedDeadline == 0L) notice = "취침 타이머가 끝나 재생을 멈췄습니다."
             sleepTimerDeadlineMs = storedDeadline
@@ -1594,16 +1703,20 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         relinkTrackId = null
         if (picked == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val metadata = withContext(Dispatchers.IO) { runCatching { readTrackMetadata(context, picked) }.getOrNull() }
+            // Import the re-picked file too, so the new link is a private copy and not another SAF
+            // grant that expires.
+            val metadata = AudioImport.importTrack(context, picked)
             if (metadata == null) {
                 notice = "선택한 파일을 읽지 못했습니다. 다른 파일을 골라 주세요."
                 return@launch
             }
-            val artwork = withContext(Dispatchers.IO) { runCatching { readArtwork(context, picked) }.getOrNull() }
             val current = dataState.value
             val matchedId = targetId?.takeIf { id -> current.tracks.any { it.id == id } }
                 ?: current.tracks.firstOrNull { track -> metadata.fileName.isNotBlank() && track.fileName == metadata.fileName }?.id
                 ?: current.tracks.firstOrNull { track -> track.title == metadata.title && track.artist == metadata.artist }?.id
+            val artwork = withContext(Dispatchers.IO) {
+                runCatching { readArtwork(context, metadata.uri, matchedId ?: metadata.id) }.getOrNull()
+            }
             if (matchedId == null) {
                 commit(current.copy(tracks = current.tracks + metadata))
                 notice = "'${metadata.title}'을(를) 새 곡으로 추가했습니다."
@@ -1624,6 +1737,8 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
 
     fun applyBackup(backup: AppBackup) {
         commit(backup.data)
+        // The restored playlists have their own ids: point the library tab at one that exists.
+        selectedPlaylistId = backup.data.playlists.firstOrNull()?.id.orEmpty()
         backup.settings["theme"]?.let { stored ->
             runCatching { VisualTheme.valueOf(stored) }.getOrNull()?.let { theme -> selectTheme(theme) }
         }
@@ -1647,11 +1762,16 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         backup.data.schedules.filter { it.atMillis > now }.forEach { item ->
             runCatching { AlarmScheduler.schedule(context, item) }
         }
-        notice = "백업을 불러왔습니다. FTP 비밀번호는 보안상 다시 입력해야 합니다."
+        val message = "백업을 불러왔습니다. FTP 비밀번호는 보안상 다시 입력해야 합니다."
+        notice = message
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     }
 
     val exportBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { destination ->
-        if (destination == null) return@rememberLauncherForActivityResult
+        if (destination == null) {
+            notice = "백업 내보내기를 취소했습니다."
+            return@rememberLauncherForActivityResult
+        }
         scope.launch {
             val now = System.currentTimeMillis()
             val payload = buildBackupJson(
@@ -1667,19 +1787,30 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                     exportedAtMs = now
                 )
             )
-            val saved = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val stream = context.contentResolver.openOutputStream(destination) ?: return@runCatching false
+                    val stream = context.contentResolver.openOutputStream(destination) ?: return@runCatching null
                     stream.use { output -> output.write(payload.toByteArray(Charsets.UTF_8)) }
-                    true
-                }.getOrDefault(false)
+                    destination.toString()
+                }.getOrNull()
             }
-            notice = if (saved) "백업 파일을 저장했습니다." else "백업 파일을 저장하지 못했습니다."
+            val message = if (result != null) {
+                "백업 파일을 저장했습니다."
+            } else {
+                // Some file managers refuse a created document; keep the data anyway.
+                val fallback = withContext(Dispatchers.IO) { writeBackupToAppStorage(context, payload, now) }
+                if (fallback != null) "백업을 앱 폴더에 저장했습니다.\n$fallback" else "백업 파일을 저장하지 못했습니다."
+            }
+            notice = message
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }
     }
 
     val importBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null) {
+            notice = "백업 불러오기를 취소했습니다."
+            return@rememberLauncherForActivityResult
+        }
         scope.launch {
             val text = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1687,12 +1818,14 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                 }.getOrNull()
             }
             if (text.isNullOrBlank()) {
-                notice = "백업 파일을 읽지 못했습니다."
+                notice = "백업 파일을 읽지 못했습니다. 다른 파일을 선택해 주세요."
+                Toast.makeText(context, "백업 파일을 읽지 못했습니다.", Toast.LENGTH_LONG).show()
                 return@launch
             }
             val parsed = parseBackupJson(text)
             if (parsed == null) {
                 notice = "디따울림 백업 파일이 아니거나 형식이 올바르지 않습니다."
+                Toast.makeText(context, "디따울림 백업 파일이 아닙니다.", Toast.LENGTH_LONG).show()
             } else {
                 pendingBackup = parsed
             }
@@ -1754,8 +1887,8 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                             isPlaying = isPlaying,
                             progress = if (playDurationMs > 0L) playPositionMs.toFloat() / playDurationMs else 0f,
                             onTogglePlayback = ::togglePlayback,
-                            onSkipPrevious = { runCatching { player.seekToPreviousMediaItem() } },
-                            onSkipNext = { runCatching { player.seekToNextMediaItem() } },
+                            onSkipPrevious = ::skipToPreviousTrack,
+                            onSkipNext = ::skipToNextTrack,
                             onOpenPlayer = { showFullPlayer = true }
                         )
                         Spacer(Modifier.height(2.dp))
@@ -1910,17 +2043,18 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                     notice = notice,
                     onNoticeShown = { notice = null },
                     onCreatePlaylist = { showNewPlaylist = true },
-                    onAddAudio = { /* launcher below */ },
                     nowPlayingTrackId = currentTrackId,
                     isPlaying = isPlaying,
                     onOpenPlayer = { showFullPlayer = true },
                     onPlayTrack = { track ->
-                        scope.launch {
-                            val art = withContext(Dispatchers.IO) { runCatching { readArtwork(context, Uri.parse(track.uri)) }.getOrNull() }
-                            playMedia(track.uri, track.title, track.artist, artwork = art, mimeType = track.mimeType, trackId = track.id)
-                        }
+                        // Play the surrounding playlist from the tapped song, so 다음 곡/이전 곡/셔플
+                        // have a queue to move through instead of a single-item player.
+                        val playlist = data.playlists.firstOrNull { it.id == selectedPlaylistId } ?: data.playlists.firstOrNull()
+                        val queue = playlist?.trackIds.orEmpty()
+                            .mapNotNull { id -> data.tracks.firstOrNull { it.id == id } }
+                        if (queue.any { it.id == track.id }) playPlaylist(queue, track.id) else playPlaylist(listOf(track), track.id)
                     },
-                    onPlayPlaylist = ::playPlaylist,
+                    onPlayPlaylist = { tracks -> playPlaylist(tracks) },
                     onRemoveTrack = { trackId ->
                         val updated = data.playlists.map { playlist ->
                             if (playlist.id == selectedPlaylistId) playlist.copy(trackIds = playlist.trackIds - trackId) else playlist
@@ -1979,7 +2113,9 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                     },
                     onOpenReceipt = { showReceipt = true },
                     onExportBackup = { exportBackup.launch(backupFileName(System.currentTimeMillis())) },
-                    onImportBackup = { importBackup.launch(arrayOf("application/json", "text/plain")) }
+                    onImportBackup = { importBackup.launch(arrayOf("*/*")) },
+                    notice = notice,
+                    onNoticeShown = { notice = null }
                 )
                 }
             }
@@ -2022,11 +2158,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                         showFullPlayer = false
                     }
                 },
-                onToggleShuffle = {
-                    player.shuffleModeEnabled = !player.shuffleModeEnabled
-                    isShuffleEnabled = player.shuffleModeEnabled
-                    notice = if (isShuffleEnabled) "셔플 재생을 켰습니다." else "셔플 재생을 껐습니다."
-                },
+                onToggleShuffle = ::toggleShuffle,
                 onToggleRepeat = {
                     player.repeatMode = nextRepeatMode(player.repeatMode)
                     repeatMode = player.repeatMode
@@ -2049,9 +2181,13 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                         notice = if (track.isFavorite) "즐겨찾기에서 삭제했습니다." else "즐겨찾기에 추가했습니다."
                     }
                 },
-                onSkipPrevious = { runCatching { player.seekToPreviousMediaItem() } },
-                onSkipNext = { runCatching { player.seekToNextMediaItem() } },
-                onSeek = { target -> runCatching { player.seekTo(target.coerceIn(0L, playDurationMs.coerceAtLeast(0L))) } },
+                onSkipPrevious = ::skipToPreviousTrack,
+                onSkipNext = ::skipToNextTrack,
+                onSeek = { target ->
+                    val bounded = target.coerceIn(0L, playDurationMs.coerceAtLeast(0L))
+                    playPositionMs = bounded
+                    runCatching { player.seekTo(bounded) }
+                },
                 onVolumeChange = ::setOutputVolume,
                 onFadeChanged = { seconds -> commit(data.copy(fadeSeconds = seconds)) },
                 playbackSpeed = playbackSpeed,
@@ -2106,11 +2242,15 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                     eqPreset = AudioEqualizerManager.currentPreset
                     eqGains = AudioEqualizerManager.currentGains
                     eqEnabled = AudioEqualizerManager.isEnabled
+                    eqSupported = AudioEqualizerManager.isSupported
+                    if (eqEnabled && !eqSupported) notice = "이퀄라이저를 저장했습니다. 재생을 시작하면 적용됩니다."
                 },
                 onEqGainChanged = { index, gain ->
                     AudioEqualizerManager.setBandGain(context, index, gain)
                     eqGains = AudioEqualizerManager.currentGains
                     eqPreset = AudioEqualizerManager.currentPreset
+                    eqEnabled = AudioEqualizerManager.isEnabled
+                    eqSupported = AudioEqualizerManager.isSupported
                 },
                 onAmbientLayerChanged = { index, value ->
                     val layer = AmbientLayer.values().getOrNull(index)
@@ -2134,14 +2274,27 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
     }
     }
 
-    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        val tracks = uris.mapNotNull { uri ->
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                readTrackMetadata(context, uri)
-            }.getOrNull()
+    // Tracks saved by earlier versions point at raw SAF documents. When the grant was never made
+    // persistable (Samsung My Files), such a song dies on the next launch, so keep a private copy
+    // now, while the document is still readable.
+    val migrationAttempted = remember { mutableSetOf<String>() }
+    LaunchedEffect(data.tracks) {
+        val candidates = data.tracks.filter { track ->
+            track.uri.startsWith("content://") && migrationAttempted.add(track.id)
         }
-        persistPickedTracks(tracks)
+        if (candidates.isEmpty()) return@LaunchedEffect
+        var current = dataState.value
+        var changed = false
+        candidates.forEach { track ->
+            val migrated = withContext(Dispatchers.IO) {
+                runCatching { AudioImport.ensureDurableCopy(context, track) }.getOrNull()
+            }
+            if (migrated != null) {
+                current = current.copy(tracks = current.tracks.map { existing -> if (existing.id == migrated.id) migrated else existing })
+                changed = true
+            }
+        }
+        if (changed) commit(current)
     }
 
     if (showAddStation) {
@@ -2334,6 +2487,47 @@ private fun createMediaItem(uri: String, title: String, artist: String, artwork:
     return MediaItem.Builder().setMediaId(mediaId).setUri(uri).setMediaMetadata(metadata).build()
 }
 
+/**
+ * Verifies a local file can be opened before playback, refreshes the SAF read grant, and falls back
+ * to the app's own copy in `filesDir/imported_audio/` when the document grant is gone.
+ * Declared at file level so any playback path can use it regardless of declaration order.
+ */
+private suspend fun resolveReadableLocalUri(context: Context, uri: Uri, label: String): Uri {
+    val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
+    if (scheme == "file") {
+        val file = uri.path?.takeIf(String::isNotBlank)?.let(::File)
+        if (file != null && file.isFile && file.length() > 0L) return uri
+        val copy = withContext(Dispatchers.IO) { AudioImport.findImportedCopy(context, uri) }
+        if (copy != null && copy.isFile && copy.length() > 0L) return Uri.fromFile(copy)
+        throw PlaybackFailure("'$label' 파일을 열 수 없습니다. 파일이 이동되었거나 삭제되었습니다.")
+    }
+    return withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val readable = runCatching {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length >= 0L } ?: false
+        }.getOrDefault(false) || runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream -> stream.read(); true } ?: false
+        }.getOrDefault(false)
+        if (readable) return@withContext uri
+        val copy = AudioImport.findImportedCopy(context, uri)
+        if (copy != null && copy.isFile && copy.length() > 0L) return@withContext Uri.fromFile(copy)
+        throw PlaybackFailure(
+            "'$label' 파일에 접근할 수 없습니다. 파일이 이동·삭제되었거나 저장 권한이 만료되었습니다. '음악' 탭에서 파일을 다시 추가해 주세요."
+        )
+    }
+}
+
+/** Last-resort backup target when the picked document cannot be written: app-specific storage. */
+private fun writeBackupToAppStorage(context: Context, payload: String, exportedAtMs: Long): String? =
+    runCatching {
+        val directory = context.getExternalFilesDir(null) ?: context.filesDir
+        val file = File(directory, backupFileName(exportedAtMs))
+        file.writeText(payload, Charsets.UTF_8)
+        file.absolutePath
+    }.getOrNull()
+
 @Composable
 private fun Modifier.filmGrain(): Modifier {
     val palette = LocalThemePalette.current
@@ -2506,7 +2700,7 @@ private fun FullPlayerView(
                     Spacer(Modifier.weight(1f))
                     Text(
                         queueText,
-                        color = Color.White.copy(alpha = 0.70f),
+                        color = Color.White.copy(alpha = 0.88f),
                         fontSize = 9.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -2545,13 +2739,13 @@ private fun FullPlayerView(
                             Icon(
                                 if (activeStation != null) Icons.Filled.Radio else Icons.Filled.LibraryMusic,
                                 contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.55f),
+                                tint = Color.White.copy(alpha = 0.70f),
                                 modifier = Modifier.size(44.dp)
                             )
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 activeStation?.name ?: "디따울림",
-                                color = Color.White.copy(alpha = 0.84f),
+                                color = Color.White.copy(alpha = 0.96f),
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -2561,7 +2755,7 @@ private fun FullPlayerView(
                             Spacer(Modifier.height(3.dp))
                             Text(
                                 if (activeStation != null) "LIVE STREAM" else "WAVE POCKET",
-                                color = Color.White.copy(alpha = 0.40f),
+                                color = Color.White.copy(alpha = 0.72f),
                                 fontSize = 8.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 2.sp
@@ -2716,8 +2910,8 @@ private fun FullPlayerView(
                     TapIcon(
                         icon = Icons.Filled.Shuffle,
                         contentDescription = if (isShuffleEnabled) "셔플 끄기" else "셔플 켜기",
-                        onClick = { if (queueCount > 1) onToggleShuffle() },
-                        tint = if (isShuffleEnabled && queueCount > 1) palette.accent else Muted.copy(alpha = 0.85f),
+                        onClick = onToggleShuffle,
+                        tint = if (isShuffleEnabled) palette.accent else Color.White.copy(alpha = 0.72f),
                         iconSize = 19.dp,
                         modifier = Modifier.size(44.dp)
                     )
@@ -2725,8 +2919,8 @@ private fun FullPlayerView(
                     TapIcon(
                         icon = Icons.Filled.SkipPrevious,
                         contentDescription = "이전 곡",
-                        onClick = { if (queueCount > 1) onSkipPrevious() },
-                        tint = if (queueCount > 1) Color.White else Color.White.copy(alpha = 0.28f),
+                        onClick = onSkipPrevious,
+                        tint = if (queueCount > 0) Color.White else Color.White.copy(alpha = 0.52f),
                         iconSize = 32.dp,
                         modifier = Modifier.size(52.dp)
                     )
@@ -2748,8 +2942,8 @@ private fun FullPlayerView(
                     TapIcon(
                         icon = Icons.Filled.SkipNext,
                         contentDescription = "다음 곡",
-                        onClick = { if (queueCount > 1) onSkipNext() },
-                        tint = if (queueCount > 1) Color.White else Color.White.copy(alpha = 0.28f),
+                        onClick = onSkipNext,
+                        tint = if (queueCount > 0) Color.White else Color.White.copy(alpha = 0.52f),
                         iconSize = 32.dp,
                         modifier = Modifier.size(52.dp)
                     )
@@ -2761,8 +2955,8 @@ private fun FullPlayerView(
                             Player.REPEAT_MODE_ALL -> "전체 반복 중"
                             else -> "반복 재생 켜기"
                         },
-                        onClick = { if (queueCount > 0) onToggleRepeat() },
-                        tint = if (repeatMode != Player.REPEAT_MODE_OFF) palette.accent else Muted.copy(alpha = 0.85f),
+                        onClick = onToggleRepeat,
+                        tint = if (repeatMode != Player.REPEAT_MODE_OFF) palette.accent else Color.White.copy(alpha = 0.72f),
                         iconSize = 19.dp,
                         modifier = Modifier.size(44.dp)
                     )
@@ -3541,7 +3735,6 @@ private fun LibraryScreen(
     notice: String?,
     onNoticeShown: () -> Unit,
     onCreatePlaylist: () -> Unit,
-    onAddAudio: () -> Unit,
     onPlayTrack: (LocalTrack) -> Unit,
     onPlayPlaylist: (List<LocalTrack>) -> Unit,
     onRemoveTrack: (String) -> Unit,
@@ -3554,18 +3747,20 @@ private fun LibraryScreen(
     val context = LocalContext.current
     val palette = LocalThemePalette.current
     val clean = palette.theme == VisualTheme.CLEAN
+    val scope = rememberCoroutineScope()
+    var pickerNotice by remember { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        val audioExts = setOf("mp3", "flac", "m4a", "aac", "wav", "ogg", "opus", "wma", "alac", "aiff", "aif", "dsf", "dff", "mp4", "3gp")
-        val tracks = uris.mapNotNull { uri ->
-            runCatching {
-                persistReadPermission(context, uri)
-                val track = readTrackMetadata(context, uri)
-                val ext = track.fileName.substringAfterLast('.', "").lowercase()
-                val mime = track.mimeType.orEmpty()
-                if (mime.startsWith("audio/", true) || ext in audioExts || ext.isEmpty()) track else null
-            }.getOrNull()
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        // AudioImport copies each document into app storage, so the track keeps playing after a
+        // restart (Samsung My Files grants are not persistable).
+        pickerNotice = "파일을 확인하는 중입니다…"
+        scope.launch {
+            val imported = uris.mapNotNull { uri -> AudioImport.importTrack(context, uri) }
+            pickerNotice = if (imported.isEmpty()) {
+                "선택한 파일에서 음악을 찾지 못했습니다. MP3·FLAC 같은 오디오 파일을 골라 주세요."
+            } else null
+            if (imported.isNotEmpty()) onPersistTracks(imported)
         }
-        if (tracks.isNotEmpty()) onPersistTracks(tracks)
     }
     var showPlaylistList by remember { mutableStateOf(false) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
@@ -3716,6 +3911,11 @@ private fun LibraryScreen(
                 Text(message, color = palette.accent, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
+        pickerNotice?.let { message ->
+            TextButton(onClick = { pickerNotice = null }, modifier = Modifier.fillMaxWidth()) {
+                Text(message, color = palette.secondary, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
 
         if (displayTracks.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(top = 8.dp).glass(shape = RoundedCornerShape(18.dp)).padding(18.dp)) {
@@ -3842,7 +4042,7 @@ private fun LibraryTrackRow(
     ) {
         Text(
             (index + 1).toString().padStart(2, '0'),
-            color = if (isCurrent) accent else Muted.copy(alpha = 0.55f),
+            color = if (isCurrent) accent else Muted,
             fontSize = 9.sp,
             fontFamily = FontFamily.Monospace,
             modifier = Modifier.width(20.dp),
@@ -3874,7 +4074,7 @@ private fun LibraryTrackRow(
                 icon = Icons.Filled.Delete,
                 contentDescription = "플레이리스트에서 제거",
                 onClick = onRemove,
-                tint = Muted.copy(alpha = 0.7f),
+                tint = Muted.copy(alpha = 0.9f),
                 iconSize = 16.dp,
                 modifier = Modifier.size(34.dp)
             )
@@ -3889,7 +4089,10 @@ private fun TrackThumbnail(track: LocalTrack, isCurrent: Boolean, accent: Color,
     val context = LocalContext.current
     var bytes by remember(track.id, track.uri) { mutableStateOf<ByteArray?>(null) }
     LaunchedEffect(track.id, track.uri) {
-        bytes = withContext(Dispatchers.IO) { ArtworkLoader.load(context, Uri.parse(track.uri)) }
+        bytes = withContext(Dispatchers.IO) {
+            // Disk cache first so covers are there immediately after a restart.
+            ArtworkLoader.cached(context, track.id) ?: ArtworkLoader.load(context, Uri.parse(track.uri), track.id)
+        }
     }
     val bitmap = remember(bytes) {
         bytes?.let { data -> runCatching { android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size)?.asImageBitmap() }.getOrNull() }
@@ -3906,7 +4109,7 @@ private fun TrackThumbnail(track: LocalTrack, isCurrent: Boolean, accent: Color,
         if (bitmap != null) {
             Image(bitmap = bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else {
-            Icon(Icons.Filled.LibraryMusic, contentDescription = null, tint = Color.White.copy(alpha = 0.48f), modifier = Modifier.size(size * 0.42f))
+            Icon(Icons.Filled.LibraryMusic, contentDescription = null, tint = Color.White.copy(alpha = 0.70f), modifier = Modifier.size(size * 0.42f))
         }
         if (isCurrent) {
             Box(
@@ -4025,7 +4228,9 @@ private fun SettingsScreen(
     onRepairTagsChanged: (Boolean) -> Unit,
     onOpenReceipt: () -> Unit,
     onExportBackup: () -> Unit,
-    onImportBackup: () -> Unit
+    onImportBackup: () -> Unit,
+    notice: String?,
+    onNoticeShown: () -> Unit
 ) {
     val context = LocalContext.current
     val appVersion = remember {
@@ -4036,6 +4241,12 @@ private fun SettingsScreen(
     Column(modifier.fillMaxSize().filmGrain().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
         Text(if (clean) "내 환경" else "SETTINGS", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = if (clean) 0.sp else 1.4.sp, modifier = Modifier.padding(top = 14.dp))
         Text("설정", color = TextPrimary, fontSize = 27.sp, fontWeight = FontWeight.Bold, fontFamily = ThemeDisplayFont, modifier = Modifier.padding(bottom = 14.dp))
+        // Backup results used to be swallowed here: the settings tab had no place to show them.
+        notice?.let { message ->
+            TextButton(onClick = onNoticeShown, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                Text(message, color = Accent, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+        }
         Card(
             modifier = Modifier.fillMaxWidth().glass(shape = RoundedCornerShape(28.dp)),
             colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -4214,8 +4425,21 @@ private fun AddStationDialog(onDismiss: () -> Unit, onSave: (String, String) -> 
         title = { Text("방송국 등록", color = TextPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("방송국 이름") }, singleLine = true)
-                OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("스트림 URL") }, placeholder = { Text("https://… 또는 http://…") }, singleLine = true)
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("방송국 이름") },
+                    singleLine = true,
+                    colors = dialogFieldColors()
+                )
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("스트림 URL") },
+                    placeholder = { Text("https://… 또는 http://…") },
+                    singleLine = true,
+                    colors = dialogFieldColors()
+                )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = permission, onCheckedChange = { permission = it })
                     Text("이 스트림을 앱에서 사용할 권한을 확인했습니다.", color = Muted, fontSize = 12.sp)
@@ -4239,7 +4463,7 @@ private fun NewPlaylistDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit)
         shape = GlassDialogShape,
         modifier = glassDialogModifier(),
         title = { Text("플레이리스트 만들기", color = TextPrimary) },
-        text = { OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("이름") }, singleLine = true) },
+        text = { OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("이름") }, singleLine = true, colors = dialogFieldColors()) },
         confirmButton = { TextButton(onClick = { onCreate(name.trim()) }, enabled = name.isNotBlank()) { Text("만들기") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } }
     )
@@ -4311,7 +4535,11 @@ internal fun readTrackMetadata(context: Context, uri: Uri): LocalTrack {
     return repairTrackTags(track, koreanTagRepairEnabled(context))
 }
 
-private fun readArtwork(context: Context, uri: Uri): ByteArray? = ArtworkLoader.load(context, uri)
+private fun readArtwork(context: Context, uri: Uri, cacheKey: String? = null): ByteArray? =
+    ArtworkLoader.load(context, uri, cacheKey)
+
+private fun readArtwork(context: Context, uri: String, cacheKey: String? = null): ByteArray? =
+    readArtwork(context, Uri.parse(uri), cacheKey)
 
 
 @Composable
@@ -4328,7 +4556,7 @@ private fun EditStationDialog(station: Station, onDismiss: () -> Unit, onSave: (
         title = { Text("방송국 수정", color = TextPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("방송국 이름") }, singleLine = true)
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("방송국 이름") }, singleLine = true, colors = dialogFieldColors())
                 OutlinedTextField(
                     value = url,
                     onValueChange = { value ->
@@ -4336,7 +4564,8 @@ private fun EditStationDialog(station: Station, onDismiss: () -> Unit, onSave: (
                         permission = value.trim() == station.url && station.permissionConfirmed
                     },
                     label = { Text("스트림 URL") },
-                    singleLine = true
+                    singleLine = true,
+                    colors = dialogFieldColors()
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = permission, onCheckedChange = { permission = it })

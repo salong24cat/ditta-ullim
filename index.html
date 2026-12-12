@@ -776,12 +776,11 @@
   .ctrl .play svg { width: 11px; height: 11px; }
 
   .bottom-bar {
-    margin-top: auto;
+    margin: auto 12px 12px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    margin: 10px 12px 12px;
     padding: 7px 9px;
     font-size: 7.5px;
     color: rgba(255,255,255,0.75);
@@ -891,6 +890,36 @@
 
   .cast-meta b { display: block; font-size: 9px; font-weight: 700; }
   .cast-meta span { display: block; font-size: 6.8px; color: rgba(160,255,235,0.85); margin-top: 2px; }
+
+  /* 캐스트 — 볼륨 글래스 바 */
+  .vol {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 8px 12px 0;
+    padding: 8px 9px;
+    font-size: 6.8px;
+    color: rgba(255,255,255,0.6);
+  }
+
+  .vol em { font-style: normal; font-size: 6.8px; color: rgba(255,255,255,0.75); font-variant-numeric: tabular-nums; }
+
+  .vol-bar {
+    position: relative;
+    flex: 1;
+    height: 3px;
+    border-radius: 99px;
+    background: rgba(255,255,255,0.14);
+    overflow: hidden;
+  }
+
+  .vol-bar b {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: 99px;
+    background: linear-gradient(90deg, rgba(185,255,242,0.9), rgba(200,190,255,0.9));
+    box-shadow: 0 0 8px rgba(160,220,255,0.6);
+  }
 
   /* ④ 소스 탐색 */
   .tabs {
@@ -1301,6 +1330,10 @@
                   </span>
                 </div>
 
+                <div class="rows" style="margin-top:9px;">
+                  <div class="row g"><span class="sq"></span><b>다음 · 새벽 두 시의 재즈</b><em>FLAC</em></div>
+                </div>
+
                 <div class="bottom-bar g">
                   <span><b>로컬 라이브러리</b><em>1,248곡 · FLAC 312</em></span>
                   <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -1333,6 +1366,8 @@
                   <div class="row g"><span class="sq"></span><b>Jazz24</b><em>재즈</em></div>
                   <div class="row g"><span class="sq"></span><b>밤의 클래식</b><em>클래식</em></div>
                   <div class="row g"><span class="sq"></span><b>Lo-fi 새벽</b><em>앰비언트</em></div>
+                  <div class="row g"><span class="sq"></span><b>새벽의 재즈</b><em>재즈</em></div>
+                  <div class="row g"><span class="sq"></span><b>클래식 산책</b><em>클래식</em></div>
                 </div>
 
                 <div class="bottom-bar g">
@@ -1369,6 +1404,13 @@
                 <div class="rows">
                   <div class="row g"><span class="sq"></span><b>침실 홈 미니</b><em>연결</em></div>
                   <div class="row g"><span class="sq"></span><b>주방 스피커</b><em>연결</em></div>
+                  <div class="row g"><span class="sq"></span><b>서재 TV</b><em>대기</em></div>
+                </div>
+
+                <div class="vol g">
+                  <span>출력 볼륨</span>
+                  <i class="vol-bar" aria-hidden="true"><b style="width:64%"></b></i>
+                  <em>64</em>
                 </div>
 
                 <div class="bottom-bar g">
@@ -1399,6 +1441,8 @@
                   <div class="row g"><span class="sq"></span><b>Jazz</b><em>24곡</em></div>
                   <div class="row g"><span class="sq"></span><b>새벽의 피아노.flac</b><em>42.1MB</em></div>
                   <div class="row g"><span class="sq"></span><b>여름밤 라이브</b><em>18곡</em></div>
+                  <div class="row g"><span class="sq"></span><b>새벽 재즈 셋.flac</b><em>38.4MB</em></div>
+                  <div class="row g"><span class="sq"></span><b>비 오는 날의 피아노</b><em>12곡</em></div>
                 </div>
 
                 <div class="tg-card">
@@ -1456,7 +1500,7 @@
          ========================================================= -->
     <section id="features" aria-labelledby="features-h">
       <div class="section-head">
-        <h2 id="features-h">한곳에서 다루는 다섯 가지 소리</h2>
+        <h2 id="features-h">기능 한눈에</h2>
         <span class="hint">로컬 · 라디오 · 캐스트 · 서버 · 텔레그램</span>
       </div>
 

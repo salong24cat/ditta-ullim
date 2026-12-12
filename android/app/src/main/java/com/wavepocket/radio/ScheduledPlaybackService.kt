@@ -1,5 +1,6 @@
 package com.wavepocket.radio
 
+import android.app.PendingIntent
 import android.content.Intent
 import androidx.media3.cast.CastPlayer
 import androidx.media3.common.AudioAttributes
@@ -8,7 +9,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import kotlinx.coroutines.CoroutineScope
@@ -34,12 +38,28 @@ class ScheduledPlaybackService : MediaSessionService() {
                     .getFloat(PLAYBACK_VOLUME_KEY, DEFAULT_PLAYBACK_VOLUME)
             }.getOrNull()
         )
+        // Radio streams often redirect http -> https; ExoPlayer refuses cross-protocol redirects by default.
+        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(20_000)
+            .setReadTimeoutMs(30_000)
+            .setUserAgent(RADIO_USER_AGENT)
+        val mediaSourceFactory = DefaultMediaSourceFactory(this)
+            .setDataSourceFactory(DefaultDataSource.Factory(this, httpDataSourceFactory))
         val localPlayer = ExoPlayer.Builder(this)
             .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setHandleAudioBecomingNoisy(true)
+            .setMediaSourceFactory(mediaSourceFactory)
             .build()
             .apply {
                 volume = initialVolume
-                setAudioAttributes(AudioAttributes.DEFAULT, true)
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                        .build(),
+                    true
+                )
             }
         castPlayer = CastPlayer.Builder(this)
             .setLocalPlayer(localPlayer)
@@ -51,7 +71,15 @@ class ScheduledPlaybackService : MediaSessionService() {
                 }
             }
         })
-        mediaSession = MediaSession.Builder(this, requireNotNull(castPlayer)).build()
+        val sessionActivity = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        mediaSession = MediaSession.Builder(this, requireNotNull(castPlayer))
+            .setSessionActivity(sessionActivity)
+            .build()
         restoreSleepTimer()
     }
 
@@ -90,10 +118,12 @@ class ScheduledPlaybackService : MediaSessionService() {
                             .build()
                     )
                     .build()
-                castPlayer?.apply {
-                    setMediaItem(item)
-                    prepare()
-                    play()
+                runCatching {
+                    castPlayer?.apply {
+                        setMediaItem(item)
+                        prepare()
+                        play()
+                    }
                 }
             }
         }

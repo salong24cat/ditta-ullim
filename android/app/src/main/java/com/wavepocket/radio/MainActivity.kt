@@ -33,6 +33,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -156,6 +157,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
@@ -178,7 +180,10 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -543,6 +548,7 @@ internal fun GlassSheet(
     }
 }
 
+/** Slim glass mini player that sits above the navigation bar on every tab. */
 @Composable
 private fun GlassMiniPlayer(
     title: String,
@@ -551,6 +557,8 @@ private fun GlassMiniPlayer(
     isPlaying: Boolean,
     progress: Float,
     onTogglePlayback: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
     onOpenPlayer: () -> Unit
 ) {
     val accent = Accent
@@ -558,29 +566,54 @@ private fun GlassMiniPlayer(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp)
-            .glass(shape = RoundedCornerShape(22.dp), tintAlpha = 0.09f, strokeAlpha = 0.28f)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .glass(shape = RoundedCornerShape(18.dp), tintAlpha = 0.10f, strokeAlpha = 0.28f)
             .clickable(onClick = onOpenPlayer)
     ) {
         Row(
-            Modifier.fillMaxWidth().height(62.dp).padding(start = 10.dp, end = 8.dp),
+            Modifier.fillMaxWidth().height(56.dp).padding(start = 8.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Artwork(bytes = artworkBytes, size = 42.dp, borderColor = Color.White.copy(alpha = 0.16f), borderWidth = 1.dp)
-            Spacer(Modifier.width(10.dp))
+            Artwork(bytes = artworkBytes, size = 38.dp, borderColor = Color.White.copy(alpha = 0.16f), borderWidth = 1.dp)
+            Spacer(Modifier.width(9.dp))
             Column(Modifier.weight(1f)) {
-                Text(title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(artist.ifBlank { "디따울림" }, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(artist.ifBlank { "디따울림" }, color = Muted, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            IconButton(onClick = onTogglePlayback, modifier = Modifier.size(46.dp)) {
-                Icon(
-                    if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (isPlaying) "일시정지" else "재생",
-                    tint = TextPrimary,
-                    modifier = Modifier.size(28.dp)
-                )
+            TapIcon(
+                icon = Icons.Filled.SkipPrevious,
+                contentDescription = "이전 곡",
+                onClick = onSkipPrevious,
+                tint = Color.White.copy(alpha = 0.86f),
+                iconSize = 19.dp,
+                modifier = Modifier.size(36.dp)
+            )
+            TapIcon(
+                icon = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = if (isPlaying) "일시정지" else "재생",
+                onClick = onTogglePlayback,
+                tint = TextPrimary,
+                iconSize = 26.dp,
+                modifier = Modifier.size(42.dp)
+            )
+            TapIcon(
+                icon = Icons.Filled.SkipNext,
+                contentDescription = "다음 곡",
+                onClick = onSkipNext,
+                tint = Color.White.copy(alpha = 0.86f),
+                iconSize = 19.dp,
+                modifier = Modifier.size(36.dp)
+            )
+            Box(
+                Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(Color.White.copy(alpha = 0.07f))
+                    .clickable(onClick = onOpenPlayer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "재생 화면 열기", tint = accent, modifier = Modifier.size(18.dp))
             }
-            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "재생 화면 열기", tint = Muted, modifier = Modifier.size(20.dp))
         }
         Canvas(Modifier.fillMaxWidth().height(2.dp)) {
             drawRect(Color.White.copy(alpha = 0.08f))
@@ -590,6 +623,35 @@ private fun GlassMiniPlayer(
                     size = Size(size.width * progress.coerceIn(0f, 1f), size.height)
                 )
             }
+        }
+    }
+}
+
+/** Red glass banner so playback failures never hide behind the navigation bar. */
+@Composable
+private fun PlaybackErrorBanner(
+    message: String,
+    actionLabel: String?,
+    onAction: (() -> Unit)?,
+    onDismiss: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .glass(shape = RoundedCornerShape(14.dp), tint = Color(0xFFFF5C6C), tintAlpha = 0.16f, strokeAlpha = 0.42f)
+            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("재생 오류", color = Color(0xFFFF8A96), fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 0.6.sp)
+            Text(message, color = TextPrimary, fontSize = 11.5.sp, lineHeight = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+        if (actionLabel != null && onAction != null) {
+            TextButton(onClick = onAction) { Text(actionLabel, color = Color(0xFFFFB3BB), fontSize = 11.sp, maxLines = 1) }
+        }
+        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Filled.Close, contentDescription = "오류 닫기", tint = Muted, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -848,22 +910,6 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         storage.save(next)
     }
 
-    suspend fun publishForPlayback(uri: Uri, mimeType: String? = null): Pair<PublishedMedia, FlacStreamInfo?>? {
-        if (uri.scheme.equals("ftp", ignoreCase = true)) {
-            val serverId = uri.host ?: return null
-            val server = dataState.value.ftpServers.firstOrNull { it.id == serverId } ?: return null
-            val password = ftpCredentialStore.read(server.id) ?: return null
-            val remotePath = uri.path?.takeIf(String::isNotBlank) ?: return null
-            return withContext(Dispatchers.IO) {
-                val file = ftpMediaClient.downloadToCache(server, password, remotePath)
-                val flacInfo = file.inputStream().use(::parseFlacStreamInfo)
-                val published = mediaServer.publishFile(file, ftpMediaClient.mimeTypeForFile(file)) ?: return@withContext null
-                published to flacInfo
-            }
-        }
-        return withContext(Dispatchers.IO) { mediaServer.publish(uri, mimeType)?.let { it to null } }
-    }
-
     fun updateFlacInfo(uri: String, info: FlacStreamInfo) {
         val current = dataState.value
         val updatedTracks = current.tracks.map { track ->
@@ -899,6 +945,10 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
     var artworkBytes by remember { mutableStateOf<ByteArray?>(null) }
     var activeStation by remember { mutableStateOf<Station?>(null) }
     var playerError by remember { mutableStateOf<String?>(null) }
+    var lastPlaybackRequest by remember { mutableStateOf<PlaybackRequest?>(null) }
+    var lastPlaylistTracks by remember { mutableStateOf<List<LocalTrack>>(emptyList()) }
+    var failedTrackId by remember { mutableStateOf<String?>(null) }
+    var showFullPlayer by rememberSaveable { mutableStateOf(false) }
     var selectedPlaylistId by remember { mutableStateOf(data.playlists.firstOrNull()?.id.orEmpty()) }
     var showAddStation by remember { mutableStateOf(false) }
     var editingStation by remember { mutableStateOf<Station?>(null) }
@@ -1092,37 +1142,131 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         }
     }
 
+    /**
+     * Fades back to the listener volume once playback starts. The finally block restores the volume
+     * if the screen is closed mid-fade, so a cancelled fade can never leave a speaker silent.
+     */
+    suspend fun fadeInAfterBuffering(seconds: Int) {
+        if (seconds <= 0) return
+        try {
+            var waited = 0
+            while (player.playbackState == Player.STATE_BUFFERING && waited < 8_000) {
+                delay(100)
+                waited += 100
+            }
+            fadeTo(1f, seconds)
+        } finally {
+            val localVolume = runCatching { player.volume }.getOrDefault(1f)
+            val info = runCatching { player.deviceInfo }.getOrNull()
+            val remoteQuiet = info != null &&
+                info.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE &&
+                info.maxVolume > info.minVolume &&
+                runCatching { player.deviceVolume <= info.minVolume }.getOrDefault(false)
+            if (localVolume < 0.05f || remoteQuiet) {
+                runCatching { applyOutputVolume(preferredVolume) }
+            }
+        }
+    }
+
+    /** True when audio is routed to a Cast receiver that can only open http URLs. */
+    fun castingNow(): Boolean =
+        isCasting || runCatching { player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE }.getOrDefault(false)
+
+    /**
+     * Builds the player item for every source type.
+     *
+     * Local files (content://, file://) are always handed to ExoPlayer directly so playback never
+     * depends on the LAN media server. That server is only used when a Cast receiver is the output.
+     */
+    suspend fun buildPlaybackItem(request: PlaybackRequest): MediaItem {
+        val uri = Uri.parse(request.uri)
+        val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
+        return when {
+            scheme == "http" || scheme == "https" -> {
+                val streamUrl = resolveRadioPlaylistUrl(request.uri)
+                createMediaItem(streamUrl, request.title, request.artist, request.artwork, request.trackId.orEmpty())
+            }
+            scheme == "ftp" -> {
+                val serverId = uri.host ?: throw PlaybackFailure("FTP 서버 정보를 찾지 못했습니다.")
+                val server = dataState.value.ftpServers.firstOrNull { it.id == serverId }
+                    ?: throw PlaybackFailure("등록된 FTP 서버를 찾지 못했습니다. FTP 설정에서 서버를 다시 확인해 주세요.")
+                val password = ftpCredentialStore.read(server.id)
+                    ?: throw PlaybackFailure("FTP 비밀번호가 저장되어 있지 않습니다. FTP 설정에서 비밀번호를 다시 입력해 주세요.")
+                val remotePath = uri.path?.takeIf(String::isNotBlank)
+                    ?: throw PlaybackFailure("FTP 파일 경로가 비어 있습니다.")
+                val file = withContext(Dispatchers.IO) {
+                    runCatching { ftpMediaClient.downloadToCache(server, password, remotePath) }
+                        .getOrElse {
+                            throw PlaybackFailure("FTP 파일을 내려받지 못했습니다. (${it.localizedMessage ?: "서버 연결 확인"})")
+                        }
+                }
+                withContext(Dispatchers.IO) { runCatching { file.inputStream().use(::parseFlacStreamInfo) }.getOrNull() }
+                    ?.let { info -> updateFlacInfo(request.uri, info) }
+                val published = if (castingNow()) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { mediaServer.publishFile(file, ftpMediaClient.mimeTypeForFile(file)) }.getOrNull()
+                    }
+                } else null
+                published?.let { createMediaItem(it, request.title, request.artist, request.artwork, request.trackId.orEmpty()) }
+                    ?: createMediaItem(Uri.fromFile(file).toString(), request.title, request.artist, request.artwork, request.trackId.orEmpty())
+            }
+            else -> {
+                ensureLocalFileReadable(uri, request.title)
+                val published = if (castingNow()) {
+                    withContext(Dispatchers.IO) { runCatching { mediaServer.publish(uri, request.mimeType) }.getOrNull() }
+                } else null
+                published?.let { createMediaItem(it, request.title, request.artist, request.artwork, request.trackId.orEmpty()) }
+                    ?: createMediaItem(uri.toString(), request.title, request.artist, request.artwork, request.trackId.orEmpty())
+            }
+        }
+    }
+
+    /** Verifies a local file can be opened before playback and refreshes SAF read permission. */
+    suspend fun ensureLocalFileReadable(uri: Uri, label: String) {
+        val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
+        if (scheme == "file") {
+            val file = uri.path?.takeIf(String::isNotBlank)?.let(::File)
+            if (file == null || !file.isFile || file.length() <= 0L) {
+                throw PlaybackFailure("'$label' 파일을 열 수 없습니다. 파일이 이동되었거나 삭제되었습니다.")
+            }
+            return
+        }
+        withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val readable = runCatching {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length >= 0L } ?: false
+            }.getOrDefault(false) || runCatching {
+                context.contentResolver.openInputStream(uri)?.use { stream -> stream.read(); true } ?: false
+            }.getOrDefault(false)
+            if (!readable) {
+                throw PlaybackFailure(
+                    "'$label' 파일에 접근할 수 없습니다. 파일이 이동·삭제되었거나 저장 권한이 만료되었습니다. '음악' 탭에서 파일을 다시 추가해 주세요."
+                )
+            }
+        }
+    }
+
     fun playMedia(uri: String, title: String, artist: String, station: Station? = null, artwork: ByteArray? = null, mimeType: String? = null, trackId: String? = null) {
+        val request = PlaybackRequest(uri, title, artist, station, artwork, mimeType, trackId)
+        lastPlaybackRequest = request
+        lastPlaylistTracks = emptyList()
+        failedTrackId = null
         scope.launch {
             playerError = null
-            val sourceUri = Uri.parse(uri)
             val mediaItem = try {
-                if (sourceUri.scheme.equals("http", ignoreCase = true) || sourceUri.scheme.equals("https", ignoreCase = true)) {
-                    createMediaItem(uri, title, artist, artwork, mediaId = trackId.orEmpty())
-                } else {
-                    val prepared = publishForPlayback(sourceUri, mimeType)
-                    if (prepared == null) {
-                        val message = if (sourceUri.scheme.equals("ftp", ignoreCase = true)) {
-                            "FTP 연결 또는 파일 다운로드에 실패했습니다. 서버 정보와 FTPS 설정을 확인해 주세요."
-                        } else {
-                            "파일을 Cast 기기로 공유하지 못했습니다. 파일 접근 권한과 휴대폰·Cast 기기의 같은 Wi‑Fi 연결을 확인해 주세요."
-                        }
-                        playerError = message
-                        if (sourceUri.scheme.equals("ftp", ignoreCase = true)) notice = message
-                        return@launch
-                    }
-                    prepared.second?.let { updateFlacInfo(uri, it) }
-                    createMediaItem(prepared.first, title, artist, artwork, mediaId = trackId.orEmpty())
-                }
+                buildPlaybackItem(request)
+            } catch (failure: PlaybackFailure) {
+                playerError = failure.localizedMessage ?: "재생할 파일을 준비하지 못했습니다."
+                failedTrackId = trackId
+                isPlaying = false
+                return@launch
             } catch (failure: Exception) {
                 if (failure is kotlinx.coroutines.CancellationException) throw failure
-                val message = if (sourceUri.scheme.equals("ftp", ignoreCase = true)) {
-                    "FTP 재생 실패: ${failure.localizedMessage ?: "서버 또는 파일을 확인해 주세요."}"
-                } else {
-                    "파일을 열지 못했습니다. 저장 권한이 만료되었거나 원본을 사용할 수 없습니다. 파일을 다시 선택해 주세요."
-                }
-                playerError = message
-                if (sourceUri.scheme.equals("ftp", ignoreCase = true)) notice = message
+                playerError = "재생 준비 실패: ${failure.localizedMessage ?: "파일 또는 네트워크를 확인해 주세요."}"
+                failedTrackId = trackId
+                isPlaying = false
                 return@launch
             }
             val fadeSeconds = data.fadeSeconds
@@ -1133,83 +1277,126 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                 applyOutputVolume(if (fadeSeconds > 0) 0f else targetVolume)
                 player.prepare()
                 player.playWhenReady = true
-                if (fadeSeconds > 0) {
-                    var waited = 0
-                    while (player.playbackState == Player.STATE_BUFFERING && waited < 8_000) {
-                        delay(100)
-                        waited += 100
-                    }
-                    fadeTo(1f, fadeSeconds)
-                }
+                player.play()
             } catch (failure: Exception) {
                 if (failure is kotlinx.coroutines.CancellationException) throw failure
-                playerError = "재생을 시작하지 못했습니다: ${failure.localizedMessage ?: "다시 시도해 주세요."}"
+                playerError = "재생을 시작하지 못했습니다: ${failure.localizedMessage ?: "잠시 후 다시 시도해 주세요."}"
+                failedTrackId = trackId
+                isPlaying = false
                 return@launch
+            }
+            if (fadeSeconds > 0) {
+                scope.launch { fadeInAfterBuffering(fadeSeconds) }
             }
             activeStation = station
             currentTrackId = trackId
             nowTitle = title
             nowArtist = artist
             artworkBytes = artwork
-            if (sourceUri.scheme.equals("ftp", ignoreCase = true)) notice = "FTP 파일 재생을 시작했습니다."
+            if (Uri.parse(uri).scheme.equals("ftp", ignoreCase = true)) notice = "FTP 파일 재생을 시작했습니다."
         }
     }
 
     fun playPlaylist(tracks: List<LocalTrack>) {
         if (tracks.isEmpty()) return
+        lastPlaybackRequest = null
+        lastPlaylistTracks = tracks
+        failedTrackId = null
         scope.launch {
             playerError = null
-            val publishedTracks = try {
-                withContext(Dispatchers.IO) {
-                    tracks.map { track -> mediaServer.publish(Uri.parse(track.uri), track.mimeType) }
+            val items = mutableListOf<MediaItem>()
+            val playedTracks = mutableListOf<LocalTrack>()
+            var skipped = 0
+            var firstFailure: String? = null
+            tracks.forEach { track ->
+                // Artwork is loaded per item transition instead of up front, so a long playlist starts instantly.
+                val request = PlaybackRequest(track.uri, track.title, track.artist, null, null, track.mimeType, track.id)
+                try {
+                    items += buildPlaybackItem(request)
+                    playedTracks += track
+                } catch (failure: PlaybackFailure) {
+                    skipped++
+                    if (firstFailure == null) firstFailure = failure.localizedMessage
+                } catch (failure: Exception) {
+                    if (failure is kotlinx.coroutines.CancellationException) throw failure
+                    skipped++
+                    if (firstFailure == null) firstFailure = failure.localizedMessage
                 }
-            } catch (failure: Exception) {
-                if (failure is kotlinx.coroutines.CancellationException) throw failure
-                playerError = "플레이리스트 파일을 열지 못했습니다. 접근 권한이 만료되었을 수 있습니다. 해당 곡을 다시 선택해 주세요."
-                return@launch
             }
-            if (publishedTracks.any { it == null }) {
-                playerError = "플레이리스트의 로컬 파일을 공유하지 못했습니다. 휴대폰과 Cast 기기가 같은 Wi‑Fi인지 확인해 주세요."
+            if (items.isEmpty()) {
+                playerError = firstFailure ?: "재생할 수 있는 곡이 없습니다."
+                isPlaying = false
                 return@launch
             }
             val fadeSeconds = data.fadeSeconds
             try {
                 if (player.isPlaying && fadeSeconds > 0) fadeTo(0f, fadeSeconds)
                 val targetVolume = preferredVolume
-                val items = tracks.zip(publishedTracks.filterNotNull()).map { (track, published) ->
-                    createMediaItem(published, track.title, track.artist, mediaId = track.id)
-                }
                 player.setMediaItems(items)
                 applyOutputVolume(if (fadeSeconds > 0) 0f else targetVolume)
                 player.prepare()
                 player.playWhenReady = true
-                if (fadeSeconds > 0) {
-                    var waited = 0
-                    while (player.playbackState == Player.STATE_BUFFERING && waited < 8_000) {
-                        delay(100)
-                        waited += 100
-                    }
-                    fadeTo(1f, fadeSeconds)
-                }
+                player.play()
             } catch (failure: Exception) {
                 if (failure is kotlinx.coroutines.CancellationException) throw failure
-                playerError = "플레이리스트 재생을 시작하지 못했습니다: ${failure.localizedMessage ?: "다시 시도해 주세요."}"
+                playerError = "플레이리스트 재생을 시작하지 못했습니다: ${failure.localizedMessage ?: "잠시 후 다시 시도해 주세요."}"
+                isPlaying = false
                 return@launch
             }
+            if (fadeSeconds > 0) {
+                scope.launch { fadeInAfterBuffering(fadeSeconds) }
+            }
+            val firstPlayed = playedTracks.first()
             activeStation = null
-            currentTrackId = player.currentMediaItem?.mediaId?.takeIf { id -> tracks.any { it.id == id } }
-            nowTitle = tracks.first().title
-            nowArtist = tracks.first().artist
-            artworkBytes = readArtwork(context, Uri.parse(tracks.first().uri))
+            currentTrackId = firstPlayed.id
+            nowTitle = firstPlayed.title
+            nowArtist = firstPlayed.artist
+            artworkBytes = withContext(Dispatchers.IO) {
+                runCatching { readArtwork(context, Uri.parse(firstPlayed.uri)) }.getOrNull()
+            }
+            if (skipped > 0) {
+                notice = "${skipped}개 파일을 건너뛰었습니다. ${firstFailure.orEmpty()}".trim()
+            }
         }
     }
 
     fun playStation(station: Station) {
+        if (station.url.isBlank()) {
+            notice = "'${station.name}' 방송 주소가 비어 있습니다. 방송국 수정에서 스트림 주소를 확인해 주세요."
+            return
+        }
         if (!station.permissionConfirmed) {
-            notice = "앱 사용 허가가 확인된 방송국만 재생할 수 있습니다."
+            notice = "'${station.name}'은(는) 앱 사용 허가가 확인되지 않았습니다. 방송국 수정에서 사용 허가를 체크해 주세요."
             return
         }
         playMedia(station.url, station.name, "인터넷 라디오", station)
+    }
+
+    /** Play / pause that never leaves a dead button: it replays or explains instead. */
+    fun togglePlayback() {
+        val broken = playerError != null && player.playbackState != Player.STATE_READY
+        if (player.mediaItemCount == 0 || broken) {
+            val request = lastPlaybackRequest
+            if (request != null) {
+                playMedia(request.uri, request.title, request.artist, request.station, request.artwork, request.mimeType, request.trackId)
+            } else {
+                notice = "재생할 곡이나 방송을 먼저 선택해 주세요."
+            }
+            return
+        }
+        when {
+            player.isPlaying -> player.pause()
+            player.playbackState == Player.STATE_ENDED -> {
+                runCatching { player.seekToDefaultPosition() }
+                runCatching { player.prepare() }
+                player.play()
+            }
+            player.playbackState == Player.STATE_IDLE -> {
+                runCatching { player.prepare() }
+                player.play()
+            }
+            else -> player.play()
+        }
     }
 
     val activePlayer = player
@@ -1217,10 +1404,35 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                playDurationMs = runCatching { player.duration.takeIf { it > 0L } ?: 0L }.getOrDefault(0L)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                playPositionMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+                playDurationMs = runCatching { player.duration.takeIf { it > 0L } ?: 0L }.getOrDefault(0L)
+                if (playbackState == Player.STATE_READY) {
+                    playerError = null
+                }
             }
 
             override fun onDeviceInfoChanged(deviceInfo: DeviceInfo) {
-                isCasting = deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
+                val remote = deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
+                val wasCasting = isCasting
+                isCasting = remote
+                if (remote == wasCasting) return
+                if (!player.isPlaying) return
+                // The new output needs its own item: local files must be republished as LAN URLs for a
+                // Cast receiver, and a Cast item must go back to a direct content Uri on the phone.
+                val request = lastPlaybackRequest
+                val playlist = lastPlaylistTracks
+                scope.launch {
+                    delay(500)
+                    when {
+                        request != null -> playMedia(request.uri, request.title, request.artist, request.station, request.artwork, request.mimeType, request.trackId)
+                        playlist.isNotEmpty() -> playPlaylist(playlist)
+                        else -> Unit
+                    }
+                }
             }
 
             override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
@@ -1230,7 +1442,16 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                currentTrackId = mediaItem?.mediaId?.takeIf { id -> dataState.value.tracks.any { it.id == id } }
+                val id = mediaItem?.mediaId?.takeIf { mediaId -> dataState.value.tracks.any { it.id == mediaId } }
+                currentTrackId = id
+                val track = id?.let { trackId -> dataState.value.tracks.firstOrNull { it.id == trackId } } ?: return
+                nowTitle = track.title
+                nowArtist = track.artist
+                scope.launch {
+                    artworkBytes = withContext(Dispatchers.IO) {
+                        runCatching { ArtworkLoader.load(context, Uri.parse(track.uri)) }.getOrNull()
+                    }
+                }
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -1260,7 +1481,24 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                playerError = error.localizedMessage ?: "재생 중 오류가 발생했습니다."
+                playerError = when (error.errorCode) {
+                    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+                    PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+                    PlaybackException.ERROR_CODE_IO_UNSPECIFIED ->
+                        "파일을 열 수 없습니다. 저장 권한이 만료되거나 파일이 옮겨졌을 수 있어요. '파일 다시 찾기'를 눌러 주세요."
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                    PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE ->
+                        "방송에 연결하지 못했습니다. 네트워크와 스트림 주소를 확인해 주세요."
+                    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                    PlaybackException.ERROR_CODE_DECODING_FAILED,
+                    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+                    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ->
+                        "이 파일 형식을 재생할 수 없습니다. MP3·FLAC·AAC 파일인지 확인해 주세요."
+                    else -> error.localizedMessage ?: "재생 중 오류가 발생했습니다."
+                }
+                failedTrackId = lastPlaybackRequest?.trackId
                 isPlaying = false
             }
         }
@@ -1310,6 +1548,75 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             recorder.copyTo(destination, context)
                 .onSuccess { notice = "녹음 파일을 내보냈습니다." }
                 .onFailure { notice = "파일 저장 실패: ${it.localizedMessage}" }
+        }
+    }
+
+    /** Adds picked files, and re-links a stored track instead of duplicating it when its file was moved. */
+    fun persistPickedTracks(added: List<LocalTrack>) {
+        if (added.isEmpty()) return
+        val current = dataState.value
+        var resolvedTracks = current.tracks
+        val fresh = mutableListOf<LocalTrack>()
+        added.forEach { track ->
+            if (resolvedTracks.any { it.uri == track.uri }) return@forEach
+            val match = resolvedTracks.firstOrNull { existing ->
+                (track.fileName.isNotBlank() && existing.fileName == track.fileName) ||
+                    (existing.title == track.title && existing.artist == track.artist)
+            }
+            if (match != null) {
+                resolvedTracks = resolvedTracks.map { existing ->
+                    if (existing.id == match.id) track.copy(id = existing.id, isFavorite = existing.isFavorite) else existing
+                }
+            } else {
+                fresh += track
+            }
+        }
+        val selected = current.playlists.firstOrNull { it.id == selectedPlaylistId } ?: current.playlists.firstOrNull()
+        val nextPlaylists = if (selected == null) {
+            listOf(Playlist(name = "내 플레이리스트", trackIds = fresh.map(LocalTrack::id)))
+        } else {
+            current.playlists.map { playlist ->
+                if (playlist.id == selected.id) playlist.copy(trackIds = (playlist.trackIds + fresh.map(LocalTrack::id)).distinct()) else playlist
+            }
+        }
+        commit(current.copy(tracks = resolvedTracks + fresh, playlists = nextPlaylists))
+        if (selected == null) selectedPlaylistId = nextPlaylists.first().id
+        notice = when {
+            fresh.isNotEmpty() -> "${fresh.size}개 파일을 플레이리스트에 추가했습니다."
+            resolvedTracks.size == current.tracks.size -> "선택한 파일은 이미 라이브러리에 있습니다."
+            else -> "옮겨진 파일을 다시 연결했습니다."
+        }
+    }
+
+    var relinkTrackId by remember { mutableStateOf<String?>(null) }
+    val relinkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
+        val targetId = relinkTrackId
+        relinkTrackId = null
+        if (picked == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val metadata = withContext(Dispatchers.IO) { runCatching { readTrackMetadata(context, picked) }.getOrNull() }
+            if (metadata == null) {
+                notice = "선택한 파일을 읽지 못했습니다. 다른 파일을 골라 주세요."
+                return@launch
+            }
+            val artwork = withContext(Dispatchers.IO) { runCatching { readArtwork(context, picked) }.getOrNull() }
+            val current = dataState.value
+            val matchedId = targetId?.takeIf { id -> current.tracks.any { it.id == id } }
+                ?: current.tracks.firstOrNull { track -> metadata.fileName.isNotBlank() && track.fileName == metadata.fileName }?.id
+                ?: current.tracks.firstOrNull { track -> track.title == metadata.title && track.artist == metadata.artist }?.id
+            if (matchedId == null) {
+                commit(current.copy(tracks = current.tracks + metadata))
+                notice = "'${metadata.title}'을(를) 새 곡으로 추가했습니다."
+                playMedia(metadata.uri, metadata.title, metadata.artist, artwork = artwork, mimeType = metadata.mimeType, trackId = metadata.id)
+            } else {
+                val updated = current.tracks.map { track ->
+                    if (track.id == matchedId) metadata.copy(id = track.id, isFavorite = track.isFavorite) else track
+                }
+                commit(current.copy(tracks = updated))
+                failedTrackId = null
+                notice = "'${metadata.title}' 파일을 다시 연결했습니다."
+                playMedia(metadata.uri, metadata.title, metadata.artist, artwork = artwork, mimeType = metadata.mimeType, trackId = matchedId)
+            }
         }
     }
 
@@ -1428,18 +1735,30 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             containerColor = Color.Transparent,
             bottomBar = {
                 Column(Modifier.fillMaxWidth()) {
-                    val hasMedia = activeStation != null || currentTrackId != null || isPlaying
-                    if (screen != Screen.RADIO && hasMedia) {
+                    val hasMedia = activeStation != null || currentTrackId != null || isPlaying || queueCount > 0
+                    playerError?.let { message ->
+                        PlaybackErrorBanner(
+                            message = message,
+                            actionLabel = if (failedTrackId != null) "파일 다시 찾기" else null,
+                            onAction = if (failedTrackId != null) {
+                                { relinkTrackId = failedTrackId; relinkPicker.launch(arrayOf("audio/*")) }
+                            } else null,
+                            onDismiss = { playerError = null; failedTrackId = null }
+                        )
+                    }
+                    if (hasMedia) {
                         GlassMiniPlayer(
                             title = nowTitle,
                             artist = nowArtist,
                             artworkBytes = artworkBytes,
                             isPlaying = isPlaying,
                             progress = if (playDurationMs > 0L) playPositionMs.toFloat() / playDurationMs else 0f,
-                            onTogglePlayback = { if (player.isPlaying) player.pause() else player.play() },
-                            onOpenPlayer = { screen = Screen.RADIO }
+                            onTogglePlayback = ::togglePlayback,
+                            onSkipPrevious = { runCatching { player.seekToPreviousMediaItem() } },
+                            onSkipNext = { runCatching { player.seekToNextMediaItem() } },
+                            onOpenPlayer = { showFullPlayer = true }
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(2.dp))
                     }
                     NavigationBar(
                         containerColor = Color.Transparent,
@@ -1511,79 +1830,15 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                 Screen.RADIO -> RadioScreen(
                     modifier = Modifier.padding(insets),
                     data = data,
-                    nowTitle = nowTitle,
-                    nowArtist = nowArtist,
-                    artworkBytes = artworkBytes,
-                    isPlaying = isPlaying,
-                    isCasting = isCasting,
                     activeStation = activeStation,
-                    playerError = playerError,
+                    isPlaying = isPlaying,
                     isRecording = isRecording,
                     recordingFile = recordingFile,
                     notice = notice,
-                    playPositionMs = playPositionMs,
-                    playDurationMs = playDurationMs,
-                    queuePosition = queuePosition,
-                    queueCount = queueCount,
-                    isFavorite = data.tracks.firstOrNull { it.id == currentTrackId }?.isFavorite == true,
-                    isShuffleEnabled = isShuffleEnabled,
-                    repeatMode = repeatMode,
-                    outputVolume = outputVolume,
-                    sleepRemainingSeconds = sleepRemainingSeconds,
-                    playStreak = playStreak,
                     onNoticeShown = { notice = null },
                     onAddStation = { showAddStation = true },
                     onEditStation = { editingStation = it },
                     onPlayStation = ::playStation,
-                    onTogglePlayback = {
-                        if (player.isPlaying) player.pause() else player.play()
-                    },
-                    onStop = {
-                        scope.launch {
-                            if (data.fadeSeconds > 0) {
-                                fadeTo(0f, data.fadeSeconds)
-                            }
-                            player.stop()
-                            applyOutputVolume(preferredVolume)
-                            isPlaying = false
-                            activeStation = null
-                            currentTrackId = null
-                            nowTitle = "재생할 방송이나 음악을 선택하세요"
-                            nowArtist = ""
-                            artworkBytes = null
-                        }
-                    },
-                    onToggleShuffle = {
-                        player.shuffleModeEnabled = !player.shuffleModeEnabled
-                        isShuffleEnabled = player.shuffleModeEnabled
-                        notice = if (isShuffleEnabled) "셔플 재생을 켰습니다." else "셔플 재생을 껐습니다."
-                    },
-                    onToggleRepeat = {
-                        player.repeatMode = nextRepeatMode(player.repeatMode)
-                        repeatMode = player.repeatMode
-                        notice = when (repeatMode) {
-                            Player.REPEAT_MODE_ONE -> "현재 곡 반복을 켰습니다."
-                            Player.REPEAT_MODE_ALL -> "전체 재생목록 반복을 켰습니다."
-                            else -> "반복 재생을 껐습니다."
-                        }
-                    },
-                    onSetSleepTimer = ::setSleepTimer,
-                    onCancelSleepTimer = ::cancelSleepTimer,
-                    onToggleFavorite = {
-                        val id = currentTrackId
-                        val current = dataState.value
-                        val track = id?.let { trackId -> current.tracks.firstOrNull { it.id == trackId } }
-                        if (track == null) {
-                            notice = "즐겨찾기는 현재 재생 중인 라이브러리 곡에서 사용할 수 있습니다."
-                        } else {
-                            commit(current.copy(tracks = toggleTrackFavorite(current.tracks, track.id)))
-                            notice = if (track.isFavorite) "즐겨찾기에서 삭제했습니다." else "즐겨찾기에 추가했습니다."
-                        }
-                    },
-                    onSkipPrevious = { player.seekToPreviousMediaItem() },
-                    onSkipNext = { player.seekToNextMediaItem() },
-                    onSeek = { target -> player.seekTo(target.coerceIn(0L, playDurationMs.coerceAtLeast(0L))) },
-                    onVolumeChange = ::setOutputVolume,
                     onToggleRecording = {
                         val station = activeStation
                         if (isRecording) {
@@ -1633,82 +1888,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                             exportRecording.launch(completedFile.name)
                         }
                     },
-                    onFadeChanged = { seconds -> commit(data.copy(fadeSeconds = seconds)) },
-                    playbackSpeed = playbackSpeed,
-                    abRange = abRange,
-                    abAnchorMs = abAnchorMs,
-                    eqEnabled = eqEnabled,
-                    eqPreset = eqPreset,
-                    eqGains = eqGains,
-                    eqSupported = eqSupported,
-                    ambientLevels = ambientLevels,
-                    ambientMaster = ambientMaster,
-                    onSpeedSelected = { speed ->
-                        playbackSpeed = normalizedPlaybackSpeed(speed)
-                        toolPrefs.edit().putFloat(PLAYBACK_SPEED_KEY, playbackSpeed).apply()
-                        runCatching { player.playbackParameters = PlaybackParameters(playbackSpeed) }
-                        notice = "재생 속도를 ${formatPlaybackSpeed(playbackSpeed)}로 바꿨습니다."
-                    },
-                    onAbPressed = {
-                        val position = playPositionMs
-                        val anchor = abAnchorMs
-                        when {
-                            playDurationMs <= 0L -> notice = "곡을 재생할 때만 A-B 구간 반복을 쓸 수 있습니다."
-                            anchor == null -> {
-                                abAnchorMs = position
-                                abRange = null
-                                notice = "A 지점 ${formatAbRepeatTime(position)}을 잡았습니다. B 지점에서 다시 누르세요."
-                            }
-                            else -> {
-                                val range = abRepeatFromAnchor(anchor, position)
-                                if (range == null) {
-                                    notice = "구간이 너무 짧습니다. 1초 이상 떨어진 지점을 골라 주세요."
-                                } else {
-                                    abRange = range
-                                    notice = "${describeAbRepeat(range)} 구간을 반복합니다."
-                                }
-                                abAnchorMs = null
-                            }
-                        }
-                    },
-                    onAbClear = {
-                        abRange = null
-                        abAnchorMs = null
-                        notice = "A-B 구간 반복을 해제했습니다."
-                    },
-                    onEqEnabledChanged = { enabled ->
-                        eqEnabled = enabled
-                        AudioEqualizerManager.setEnabled(context, enabled)
-                        notice = if (enabled) "이퀄라이저를 켰습니다." else "이퀄라이저를 껐습니다."
-                    },
-                    onEqPresetSelected = { option ->
-                        AudioEqualizerManager.selectPreset(context, option)
-                        eqPreset = AudioEqualizerManager.currentPreset
-                        eqGains = AudioEqualizerManager.currentGains
-                        eqEnabled = AudioEqualizerManager.isEnabled
-                    },
-                    onEqGainChanged = { index, gain ->
-                        AudioEqualizerManager.setBandGain(context, index, gain)
-                        eqGains = AudioEqualizerManager.currentGains
-                        eqPreset = AudioEqualizerManager.currentPreset
-                    },
-                    onAmbientLayerChanged = { index, value ->
-                        val layer = AmbientLayer.values().getOrNull(index)
-                        if (layer != null) {
-                            ambientEngine.setLayerVolume(layer, value)
-                            ambientLevels = ambientEngine.volumesSnapshot()
-                        }
-                    },
-                    onAmbientMasterChanged = { value ->
-                        ambientEngine.setMasterVolume(value)
-                        ambientMaster = ambientEngine.masterVolume()
-                    },
-                    onAmbientStop = {
-                        ambientEngine.stopAllLayers()
-                        ambientLevels = ambientEngine.volumesSnapshot()
-                        notice = "자연음을 모두 껐습니다."
-                    },
-                    onOpenReceipt = { showReceipt = true }
+                    onFadeChanged = { seconds -> commit(data.copy(fadeSeconds = seconds)) }
                 )
                 Screen.LIBRARY -> LibraryScreen(
                     modifier = Modifier.padding(insets),
@@ -1731,8 +1911,14 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                     onNoticeShown = { notice = null },
                     onCreatePlaylist = { showNewPlaylist = true },
                     onAddAudio = { /* launcher below */ },
+                    nowPlayingTrackId = currentTrackId,
+                    isPlaying = isPlaying,
+                    onOpenPlayer = { showFullPlayer = true },
                     onPlayTrack = { track ->
-                        playMedia(track.uri, track.title, track.artist, artwork = readArtwork(context, Uri.parse(track.uri)), mimeType = track.mimeType, trackId = track.id)
+                        scope.launch {
+                            val art = withContext(Dispatchers.IO) { runCatching { readArtwork(context, Uri.parse(track.uri)) }.getOrNull() }
+                            playMedia(track.uri, track.title, track.artist, artwork = art, mimeType = track.mimeType, trackId = track.id)
+                        }
                     },
                     onPlayPlaylist = ::playPlaylist,
                     onRemoveTrack = { trackId ->
@@ -1749,23 +1935,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                             selectedPlaylistId = data.playlists.first { it.id != playlist.id }.id
                         }
                     },
-                    onPersistTracks = { added ->
-                        val existing = data.tracks.map { it.uri }.toSet()
-                        val fresh = added.filter { it.uri !in existing }
-                        val newTracks = data.tracks + fresh
-                        val selected = data.playlists.firstOrNull { it.id == selectedPlaylistId }
-                            ?: data.playlists.firstOrNull()
-                        val nextPlaylists = if (selected == null) {
-                            listOf(Playlist(name = "내 플레이리스트", trackIds = fresh.map { it.id }))
-                        } else {
-                            data.playlists.map {
-                                if (it.id == selected.id) it.copy(trackIds = (it.trackIds + fresh.map(LocalTrack::id)).distinct()) else it
-                            }
-                        }
-                        commit(data.copy(tracks = newTracks, playlists = nextPlaylists))
-                        if (selected == null) selectedPlaylistId = nextPlaylists.first().id
-                        if (fresh.isEmpty()) notice = "선택한 파일은 이미 라이브러리에 있습니다."
-                    }
+                    onPersistTracks = { added -> persistPickedTracks(added) }
                 )
                 Screen.SCHEDULE -> ScheduleScreen(
                     modifier = Modifier.padding(insets),
@@ -1814,31 +1984,164 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                 }
             }
         }
+        if (showFullPlayer) {
+            FullPlayerView(
+                onClose = { showFullPlayer = false },
+                data = data,
+                nowTitle = nowTitle,
+                nowArtist = nowArtist,
+                artworkBytes = artworkBytes,
+                isPlaying = isPlaying,
+                isCasting = isCasting,
+                activeStation = activeStation,
+                playerError = playerError,
+                notice = notice,
+                onNoticeShown = { notice = null },
+                playPositionMs = playPositionMs,
+                playDurationMs = playDurationMs,
+                queuePosition = queuePosition,
+                queueCount = queueCount,
+                isFavorite = data.tracks.firstOrNull { it.id == currentTrackId }?.isFavorite == true,
+                isShuffleEnabled = isShuffleEnabled,
+                repeatMode = repeatMode,
+                outputVolume = outputVolume,
+                sleepRemainingSeconds = sleepRemainingSeconds,
+                playStreak = playStreak,
+                onTogglePlayback = ::togglePlayback,
+                onStop = {
+                    scope.launch {
+                        if (data.fadeSeconds > 0) fadeTo(0f, data.fadeSeconds)
+                        runCatching { player.stop() }
+                        applyOutputVolume(preferredVolume)
+                        isPlaying = false
+                        activeStation = null
+                        currentTrackId = null
+                        nowTitle = "재생할 방송이나 음악을 선택하세요"
+                        nowArtist = ""
+                        artworkBytes = null
+                        showFullPlayer = false
+                    }
+                },
+                onToggleShuffle = {
+                    player.shuffleModeEnabled = !player.shuffleModeEnabled
+                    isShuffleEnabled = player.shuffleModeEnabled
+                    notice = if (isShuffleEnabled) "셔플 재생을 켰습니다." else "셔플 재생을 껐습니다."
+                },
+                onToggleRepeat = {
+                    player.repeatMode = nextRepeatMode(player.repeatMode)
+                    repeatMode = player.repeatMode
+                    notice = when (repeatMode) {
+                        Player.REPEAT_MODE_ONE -> "현재 곡 반복을 켰습니다."
+                        Player.REPEAT_MODE_ALL -> "전체 재생목록 반복을 켰습니다."
+                        else -> "반복 재생을 껐습니다."
+                    }
+                },
+                onSetSleepTimer = ::setSleepTimer,
+                onCancelSleepTimer = ::cancelSleepTimer,
+                onToggleFavorite = {
+                    val id = currentTrackId
+                    val current = dataState.value
+                    val track = id?.let { trackId -> current.tracks.firstOrNull { it.id == trackId } }
+                    if (track == null) {
+                        notice = "즐겨찾기는 현재 재생 중인 라이브러리 곡에서 사용할 수 있습니다."
+                    } else {
+                        commit(current.copy(tracks = toggleTrackFavorite(current.tracks, track.id)))
+                        notice = if (track.isFavorite) "즐겨찾기에서 삭제했습니다." else "즐겨찾기에 추가했습니다."
+                    }
+                },
+                onSkipPrevious = { runCatching { player.seekToPreviousMediaItem() } },
+                onSkipNext = { runCatching { player.seekToNextMediaItem() } },
+                onSeek = { target -> runCatching { player.seekTo(target.coerceIn(0L, playDurationMs.coerceAtLeast(0L))) } },
+                onVolumeChange = ::setOutputVolume,
+                onFadeChanged = { seconds -> commit(data.copy(fadeSeconds = seconds)) },
+                playbackSpeed = playbackSpeed,
+                abRange = abRange,
+                abAnchorMs = abAnchorMs,
+                eqEnabled = eqEnabled,
+                eqPreset = eqPreset,
+                eqGains = eqGains,
+                eqSupported = eqSupported,
+                ambientLevels = ambientLevels,
+                ambientMaster = ambientMaster,
+                onSpeedSelected = { speed ->
+                    playbackSpeed = normalizedPlaybackSpeed(speed)
+                    toolPrefs.edit().putFloat(PLAYBACK_SPEED_KEY, playbackSpeed).apply()
+                    runCatching { player.playbackParameters = PlaybackParameters(playbackSpeed) }
+                    notice = "재생 속도를 ${formatPlaybackSpeed(playbackSpeed)}로 바꿨습니다."
+                },
+                onAbPressed = {
+                    val position = playPositionMs
+                    val anchor = abAnchorMs
+                    when {
+                        playDurationMs <= 0L -> notice = "곡을 재생할 때만 A-B 구간 반복을 쓸 수 있습니다."
+                        anchor == null -> {
+                            abAnchorMs = position
+                            abRange = null
+                            notice = "A 지점 ${formatAbRepeatTime(position)}을 잡았습니다. B 지점에서 다시 누르세요."
+                        }
+                        else -> {
+                            val range = abRepeatFromAnchor(anchor, position)
+                            if (range == null) {
+                                notice = "구간이 너무 짧습니다. 1초 이상 떨어진 지점을 골라 주세요."
+                            } else {
+                                abRange = range
+                                notice = "${describeAbRepeat(range)} 구간을 반복합니다."
+                            }
+                            abAnchorMs = null
+                        }
+                    }
+                },
+                onAbClear = {
+                    abRange = null
+                    abAnchorMs = null
+                    notice = "A-B 구간 반복을 해제했습니다."
+                },
+                onEqEnabledChanged = { enabled ->
+                    eqEnabled = enabled
+                    AudioEqualizerManager.setEnabled(context, enabled)
+                    notice = if (enabled) "이퀄라이저를 켰습니다." else "이퀄라이저를 껐습니다."
+                },
+                onEqPresetSelected = { option ->
+                    AudioEqualizerManager.selectPreset(context, option)
+                    eqPreset = AudioEqualizerManager.currentPreset
+                    eqGains = AudioEqualizerManager.currentGains
+                    eqEnabled = AudioEqualizerManager.isEnabled
+                },
+                onEqGainChanged = { index, gain ->
+                    AudioEqualizerManager.setBandGain(context, index, gain)
+                    eqGains = AudioEqualizerManager.currentGains
+                    eqPreset = AudioEqualizerManager.currentPreset
+                },
+                onAmbientLayerChanged = { index, value ->
+                    val layer = AmbientLayer.values().getOrNull(index)
+                    if (layer != null) {
+                        ambientEngine.setLayerVolume(layer, value)
+                        ambientLevels = ambientEngine.volumesSnapshot()
+                    }
+                },
+                onAmbientMasterChanged = { value ->
+                    ambientEngine.setMasterVolume(value)
+                    ambientMaster = ambientEngine.masterVolume()
+                },
+                onAmbientStop = {
+                    ambientEngine.stopAllLayers()
+                    ambientLevels = ambientEngine.volumesSnapshot()
+                    notice = "자연음을 모두 껐습니다."
+                },
+                onOpenReceipt = { showReceipt = true }
+            )
+        }
     }
     }
 
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val tracks = uris.mapNotNull { uri ->
             runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 readTrackMetadata(context, uri)
             }.getOrNull()
         }
-        if (tracks.isNotEmpty()) {
-            val existing = data.tracks.map { it.uri }.toSet()
-            val fresh = tracks.filter { it.uri !in existing }
-            val target = data.playlists.firstOrNull { it.id == selectedPlaylistId }
-                ?: data.playlists.firstOrNull()
-            val updatedTracks = data.tracks + fresh
-            val updatedPlaylists = if (target == null) {
-                listOf(Playlist(name = "내 플레이리스트", trackIds = fresh.map { it.id }))
-            } else data.playlists.map { playlist ->
-                if (playlist.id == target.id) playlist.copy(trackIds = (playlist.trackIds + fresh.map { it.id }).distinct()) else playlist
-            }
-            commit(data.copy(tracks = updatedTracks, playlists = updatedPlaylists))
-            if (target == null) selectedPlaylistId = updatedPlaylists.first().id
-            notice = "${fresh.size}개 파일을 플레이리스트에 추가했습니다."
-        }
+        persistPickedTracks(tracks)
     }
 
     if (showAddStation) {
@@ -2072,10 +2375,27 @@ private fun Modifier.filmGrain(): Modifier {
     }
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+/** Icon with an exact touch area, used where Material IconButton's 48dp minimum would overlap neighbours. */
 @Composable
-private fun RadioScreen(
-    modifier: Modifier,
+private fun TapIcon(
+    icon: ImageVector,
+    contentDescription: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = Color.White,
+    iconSize: Dp = 20.dp
+) {
+    Box(
+        modifier.clip(CircleShape).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(iconSize))
+    }
+}
+
+@Composable
+private fun FullPlayerView(
+    onClose: () -> Unit,
     data: AppData,
     nowTitle: String,
     nowArtist: String,
@@ -2084,9 +2404,8 @@ private fun RadioScreen(
     isCasting: Boolean,
     activeStation: Station?,
     playerError: String?,
-    isRecording: Boolean,
-    recordingFile: java.io.File?,
     notice: String?,
+    onNoticeShown: () -> Unit,
     playPositionMs: Long,
     playDurationMs: Long,
     queuePosition: Int,
@@ -2097,10 +2416,6 @@ private fun RadioScreen(
     outputVolume: Float,
     sleepRemainingSeconds: Long,
     playStreak: Int,
-    onNoticeShown: () -> Unit,
-    onAddStation: () -> Unit,
-    onEditStation: (Station) -> Unit,
-    onPlayStation: (Station) -> Unit,
     onTogglePlayback: () -> Unit,
     onStop: () -> Unit,
     onToggleShuffle: () -> Unit,
@@ -2112,8 +2427,6 @@ private fun RadioScreen(
     onSkipNext: () -> Unit,
     onSeek: (Long) -> Unit,
     onVolumeChange: (Float) -> Unit,
-    onToggleRecording: () -> Unit,
-    onExportRecording: () -> Unit,
     onFadeChanged: (Int) -> Unit,
     playbackSpeed: Float,
     abRange: AbRepeatRange?,
@@ -2137,781 +2450,686 @@ private fun RadioScreen(
 ) {
     val palette = LocalThemePalette.current
     val clean = palette.theme == VisualTheme.CLEAN
-    val cardShape = RoundedCornerShape(26.dp)
-    val artShape = RoundedCornerShape(28.dp)
     val seekable = playDurationMs > 0L
     val progress = if (seekable) (playPositionMs.toFloat() / playDurationMs).coerceIn(0f, 1f) else 0f
-    var stationSearchQuery by rememberSaveable { mutableStateOf("") }
-    var showSleepTimerOptions by rememberSaveable { mutableStateOf(false) }
-    var showEqualizer by rememberSaveable { mutableStateOf(false) }
-    var showPlaybackTools by rememberSaveable { mutableStateOf(false) }
-    var showAmbientMixer by rememberSaveable { mutableStateOf(false) }
-    var showLpMode by rememberSaveable { mutableStateOf(false) }
-    val ambientIsOn = ambientLevels.any { it > 0.001f }
-    val filteredStations = filterStationsForSearch(data.stations, stationSearchQuery)
     val stageArtwork = remember(artworkBytes) {
         artworkBytes?.let { bytes ->
             runCatching { android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
         }
     }
+    var showLpMode by rememberSaveable { mutableStateOf(false) }
+    var showSleepTimerOptions by rememberSaveable { mutableStateOf(false) }
+    var showEqualizer by rememberSaveable { mutableStateOf(false) }
+    var showPlaybackTools by rememberSaveable { mutableStateOf(false) }
+    var showAmbientMixer by rememberSaveable { mutableStateOf(false) }
+    val ambientIsOn = ambientLevels.any { it > 0.001f }
     val queueText = when {
         queueCount > 0 && clean -> "대기열 $queuePosition / $queueCount"
         queueCount > 0 -> "QUEUE ${queuePosition.toString().padStart(2, '0')} / ${queueCount.toString().padStart(2, '0')}"
         clean -> "대기열 비어 있음"
         else -> "QUEUE --"
     }
-
-    Column(modifier.fillMaxSize().filmGrain().padding(horizontal = 18.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(Color(0xFF0A0D16), Color(0xFF06070C), Color(0xFF0A1220))))
+                .cosmicCanvas()
         ) {
-            BrandMark(size = 34.dp)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text("디따울림", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
-                Text(
-                    "WAVE POCKET · RADIO",
-                    color = Muted,
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.8.sp
-                )
-            }
-            AudioOutputButton()
-        }
+            val artSize = minOf(maxWidth - 44.dp, maxHeight * 0.33f).coerceIn(120.dp, 320.dp)
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .systemBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 4.dp)
+            ) {
+                Row(Modifier.fillMaxWidth().height(42.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TapIcon(
+                        icon = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = "플레이어 닫기",
+                        onClick = onClose,
+                        tint = TextPrimary,
+                        iconSize = 26.dp,
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Text(
+                        if (clean) "지금 재생 중" else "NOW PLAYING",
+                        color = palette.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        queueText,
+                        color = Color.White.copy(alpha = 0.70f),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .glass(shape = RoundedCornerShape(50), tintAlpha = 0.10f, strokeAlpha = 0.20f)
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                    AudioOutputButton()
+                }
 
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 18.dp)
-        ) {
-            item {
-                Column {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (clean) "지금 재생 중" else "NOW PLAYING",
-                            color = palette.accent,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.4.sp
+                Box(
+                    Modifier
+                        .size(artSize)
+                        .align(Alignment.CenterHorizontally)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF1A1330), Color(0xFF0C1A28), Color(0xFF07201C)))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (showLpMode) {
+                        LpTurntableView(
+                            artwork = stageArtwork,
+                            isPlaying = isPlaying,
+                            accent = palette.accent,
+                            secondary = palette.secondary,
+                            modifier = Modifier.fillMaxSize().padding(10.dp)
                         )
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            queueText,
-                            color = Color.White.copy(alpha = 0.68f),
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .glass(shape = RoundedCornerShape(50), tintAlpha = 0.10f, strokeAlpha = 0.20f)
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                    } else if (stageArtwork != null) {
+                        Image(
+                            bitmap = stageArtwork,
+                            contentDescription = "앨범 아트",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
                         )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .clip(artShape)
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF1A1330), Color(0xFF0C1A28), Color(0xFF07201C))
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (showLpMode) {
-                            LpTurntableView(
-                                artwork = stageArtwork,
-                                isPlaying = isPlaying,
-                                accent = palette.accent,
-                                secondary = palette.secondary,
-                                modifier = Modifier.fillMaxSize().padding(12.dp)
-                            )
-                        } else if (stageArtwork != null) {
-                            Image(
-                                bitmap = stageArtwork,
-                                contentDescription = "앨범 아트",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(
-                                    if (activeStation != null) Icons.Filled.Radio else Icons.Filled.LibraryMusic,
-                                    contentDescription = null,
-                                    tint = Color.White.copy(alpha = 0.55f),
-                                    modifier = Modifier.size(52.dp)
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                Text(
-                                    if (activeStation != null) activeStation.name else "디따울림",
-                                    color = Color.White.copy(alpha = 0.84f),
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 24.dp)
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    if (activeStation != null) "LIVE STREAM" else "WAVE POCKET",
-                                    color = Color.White.copy(alpha = 0.40f),
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 2.sp
-                                )
-                            }
-                        }
-                        Box(
-                            Modifier.matchParentSize().border(
-                                1.dp,
-                                Brush.linearGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = 0.26f),
-                                        Color.White.copy(alpha = 0.04f),
-                                        palette.secondary.copy(alpha = 0.20f)
-                                    )
-                                ),
-                                artShape
-                            )
-                        )
-                        Box(
-                            Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(12.dp)
-                                .glass(shape = RoundedCornerShape(50), tintAlpha = 0.14f, strokeAlpha = 0.26f)
-                                .clickable { showLpMode = !showLpMode }
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
-                        ) {
-                            Text(
-                                if (showLpMode) "앨범 아트" else "LP 모드",
-                                color = Color.White.copy(alpha = 0.92f),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                nowTitle,
-                                color = TextPrimary,
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.height(3.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    nowArtist.ifBlank { activeStation?.name ?: "음악을 선택해 주세요" },
-                                    color = Muted,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                if (isCasting) {
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        if (clean) "외부 기기" else "CAST",
-                                        color = palette.secondary,
-                                        fontSize = 8.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 1.sp,
-                                        modifier = Modifier
-                                            .glass(
-                                                shape = RoundedCornerShape(50),
-                                                tint = palette.secondary,
-                                                tintAlpha = 0.16f,
-                                                strokeAlpha = 0.24f
-                                            )
-                                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                                    )
-                                }
-                            }
-                        }
-                        IconButton(onClick = onToggleFavorite) {
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(
-                                if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                contentDescription = if (isFavorite) "즐겨찾기 해제" else "즐겨찾기 추가",
-                                tint = if (isFavorite) palette.tertiary else Muted,
-                                modifier = Modifier.size(22.dp)
+                                if (activeStation != null) Icons.Filled.Radio else Icons.Filled.LibraryMusic,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.55f),
+                                modifier = Modifier.size(44.dp)
                             )
-                        }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-                    if (seekable) {
-                        ThinSeekBar(
-                            fraction = progress,
-                            enabled = true,
-                            accentStart = palette.accent,
-                            accentEnd = palette.secondary,
-                            onScrub = { value -> onSeek((value * playDurationMs).toLong().coerceIn(0L, playDurationMs)) },
-                            trackHeight = 3.dp,
-                            thumbRadius = 5.dp
-                        )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(formatPlaybackTime(playPositionMs), color = TextPrimary.copy(alpha = 0.86f), fontSize = 10.sp, fontFamily = ThemeMonoFont)
-                            Text(formatPlaybackTime(playDurationMs), color = Muted, fontSize = 10.sp, fontFamily = ThemeMonoFont)
-                        }
-                    } else if (activeStation != null) {
-                        ThinSeekBar(
-                            fraction = 0f,
-                            enabled = false,
-                            accentStart = palette.tertiary,
-                            accentEnd = palette.secondary,
-                            onScrub = {},
-                            trackHeight = 3.dp,
-                            thumbRadius = 5.dp
-                        )
-                        Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.height(8.dp))
                             Text(
-                                if (clean) "실시간 방송 · 탐색할 수 없어요" else "LIVE STREAM · SEEK UNAVAILABLE",
-                                color = palette.tertiary,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.4.sp,
+                                activeStation?.name ?: "디따울림",
+                                color = Color.White.copy(alpha = 0.84f),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.padding(horizontal = 20.dp)
                             )
-                            if (isPlaying) {
-                                Text(
-                                    "LIVE",
-                                    color = palette.tertiary,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Black,
-                                    letterSpacing = 1.sp
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                if (activeStation != null) "LIVE STREAM" else "WAVE POCKET",
+                                color = Color.White.copy(alpha = 0.40f),
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 2.sp
+                            )
+                        }
+                    }
+                    Box(
+                        Modifier.matchParentSize().border(
+                            1.dp,
+                            Brush.linearGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.24f),
+                                    Color.White.copy(alpha = 0.05f),
+                                    palette.secondary.copy(alpha = 0.18f)
                                 )
-                            }
-                        }
-                    } else {
-                        ThinSeekBar(
-                            fraction = 0f,
-                            enabled = false,
-                            accentStart = palette.accent,
-                            accentEnd = palette.secondary,
-                            onScrub = {},
-                            trackHeight = 3.dp,
-                            thumbRadius = 5.dp
+                            ),
+                            RoundedCornerShape(24.dp)
                         )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("--:--", color = Muted, fontSize = 10.sp, fontFamily = ThemeMonoFont)
-                            Text("--:--", color = Muted, fontSize = 10.sp, fontFamily = ThemeMonoFont)
-                        }
+                    )
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                            .glass(shape = RoundedCornerShape(50), tintAlpha = 0.14f, strokeAlpha = 0.26f)
+                            .clickable { showLpMode = !showLpMode }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
                         Text(
-                            if (queueCount > 0) "재생 정보를 불러오는 중" else "곡을 선택하면 진행 상황이 표시됩니다.",
-                            color = Muted,
-                            fontSize = 10.sp,
+                            if (showLpMode) "앨범 아트" else "LP 모드",
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            nowTitle,
+                            color = TextPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    }
-
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = onToggleShuffle, enabled = queueCount > 1, modifier = Modifier.size(44.dp)) {
-                            Icon(
-                                Icons.Filled.Shuffle,
-                                contentDescription = if (isShuffleEnabled) "셔플 끄기" else "셔플 켜기",
-                                tint = if (isShuffleEnabled && queueCount > 1) palette.accent else Muted.copy(alpha = 0.85f),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        IconButton(onClick = onSkipPrevious, enabled = queueCount > 1, modifier = Modifier.size(54.dp)) {
-                            Icon(
-                                Icons.Filled.SkipPrevious,
-                                contentDescription = "이전 곡",
-                                tint = if (queueCount > 1) Color.White else Color.White.copy(alpha = 0.28f),
-                                modifier = Modifier.size(36.dp)
-                            )
-                        }
-                        IconButton(onClick = onTogglePlayback, modifier = Modifier.size(84.dp)) {
-                            Crossfade(
-                                targetState = isPlaying,
-                                animationSpec = tween(durationMillis = 180),
-                                label = "play-pause"
-                            ) { playing ->
-                                Icon(
-                                    if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                    contentDescription = if (playing) "일시정지" else "재생",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(58.dp)
-                                )
-                            }
-                        }
-                        IconButton(onClick = onSkipNext, enabled = queueCount > 1, modifier = Modifier.size(54.dp)) {
-                            Icon(
-                                Icons.Filled.SkipNext,
-                                contentDescription = "다음 곡",
-                                tint = if (queueCount > 1) Color.White else Color.White.copy(alpha = 0.28f),
-                                modifier = Modifier.size(36.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        IconButton(onClick = onToggleRepeat, enabled = queueCount > 0, modifier = Modifier.size(44.dp)) {
-                            val repeatDescription = when (repeatMode) {
-                                Player.REPEAT_MODE_ONE -> "한 곡 반복 중"
-                                Player.REPEAT_MODE_ALL -> "전체 반복 중"
-                                else -> "반복 재생 켜기"
-                            }
-                            Icon(
-                                if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                                contentDescription = repeatDescription,
-                                tint = if (repeatMode != Player.REPEAT_MODE_OFF) palette.accent else Muted.copy(alpha = 0.85f),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ToolChip(
-                            token = "EQ",
-                            label = if (eqEnabled) eqPreset.label else "이퀄라이저",
-                            active = eqEnabled,
-                            onClick = { showEqualizer = true },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ToolChip(
-                            token = formatPlaybackSpeed(playbackSpeed),
-                            label = "속도",
-                            active = normalizedPlaybackSpeed(playbackSpeed) != 1f,
-                            onClick = { showPlaybackTools = true },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ToolChip(
-                            token = "A-B",
-                            label = describeAbRepeat(abRange),
-                            active = abRange != null || abAnchorMs != null,
-                            onClick = { showPlaybackTools = true },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ToolChip(
-                            token = "~",
-                            label = if (ambientIsOn) "자연음 켜짐" else "자연음",
-                            active = ambientIsOn,
-                            onClick = { showAmbientMixer = true },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ToolChip(
-                            token = "R",
-                            label = "영수증",
-                            active = false,
-                            onClick = onOpenReceipt,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Filled.VolumeUp, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(10.dp))
-                        ThinSeekBar(
-                            fraction = outputVolume,
-                            enabled = true,
-                            accentStart = palette.secondary,
-                            accentEnd = palette.accent,
-                            onScrub = onVolumeChange,
-                            modifier = Modifier.weight(1f),
-                            trackHeight = 3.dp,
-                            thumbRadius = 4.5.dp
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            "${(outputVolume * 100).toInt()}%",
-                            color = Muted,
-                            fontSize = 10.sp,
-                            fontFamily = ThemeMonoFont,
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.width(34.dp)
-                        )
-                    }
-
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        StageChip(
-                            icon = Icons.Filled.Stop,
-                            label = if (clean) "정지" else "STOP",
-                            tint = palette.tertiary,
-                            onClick = onStop,
-                            modifier = Modifier.weight(1f)
-                        )
-                        StageChip(
-                            icon = Icons.Filled.Alarm,
-                            label = if (sleepRemainingSeconds > 0L) formatSleepTimerTime(sleepRemainingSeconds) else if (clean) "취침 타이머" else "SLEEP",
-                            tint = palette.secondary,
-                            onClick = { showSleepTimerOptions = true },
-                            modifier = Modifier.weight(1f)
-                        )
-                        StageChip(
-                            icon = Icons.Filled.CheckCircle,
-                            label = if (clean) "${playStreak}일 연속" else "${playStreak} DAYS",
-                            tint = palette.accent,
-                            onClick = {},
-                            enabled = false,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-                    WaveformVisualizer(isPlaying = isPlaying, modifier = Modifier.fillMaxWidth().height(30.dp))
-                }
-            }
-
-            item {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .glass(shape = cardShape)
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (clean) "내 라디오" else "YOUR STATIONS",
-                            color = palette.secondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = if (clean) 0.sp else 1.sp,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            if (stationSearchQuery.isBlank()) data.stations.size.toString().padStart(2, '0') else "${filteredStations.size}/${data.stations.size}",
-                            color = Muted,
-                            fontSize = 10.sp,
-                            fontFamily = ThemeMonoFont
-                        )
-                        IconButton(onClick = onAddStation) {
-                            Icon(Icons.Filled.Add, contentDescription = "방송국 추가", tint = palette.accent)
-                        }
-                    }
-                    OutlinedTextField(
-                        value = stationSearchQuery,
-                        onValueChange = { stationSearchQuery = it },
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                        singleLine = true,
-                        placeholder = { Text("방송국 이름 검색", fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Muted) },
-                        trailingIcon = {
-                            if (stationSearchQuery.isNotBlank()) {
-                                IconButton(onClick = { stationSearchQuery = "" }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "검색어 지우기")
-                                }
-                            }
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = palette.accent.copy(alpha = 0.55f),
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
-                            focusedContainerColor = Color.White.copy(alpha = 0.05f),
-                            unfocusedContainerColor = Color.White.copy(alpha = 0.03f),
-                            cursorColor = palette.accent,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary,
-                            focusedPlaceholderColor = Muted,
-                            unfocusedPlaceholderColor = Muted
-                        )
-                    )
-                    if (data.stations.isEmpty()) {
-                        Text(
-                            "등록된 방송국이 없습니다. 사용 허가를 확인한 주소를 추가하세요.",
-                            color = Muted,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
-                            modifier = Modifier.padding(vertical = 14.dp)
-                        )
-                    } else if (filteredStations.isEmpty()) {
-                        Text("검색 결과가 없습니다.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 14.dp))
-                    } else filteredStations.forEach { station ->
-                        val isActive = activeStation?.id == station.id
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 2.dp)
-                                .glass(
-                                    shape = RoundedCornerShape(16.dp),
-                                    tint = if (isActive) palette.accent else Color.White,
-                                    tintAlpha = if (isActive) 0.10f else 0.03f,
-                                    strokeAlpha = if (isActive) 0.26f else 0.12f
-                                )
-                                .clickable { onPlayStation(station) }
-                                .padding(start = 8.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(38.dp)
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(palette.accent.copy(alpha = 0.30f), palette.secondary.copy(alpha = 0.20f))
-                                        ),
-                                        RoundedCornerShape(13.dp)
-                                    )
-                                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(13.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Filled.Radio,
-                                    contentDescription = null,
-                                    tint = if (isActive && isPlaying) palette.accent else Color.White.copy(alpha = 0.82f),
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    station.name,
-                                    color = TextPrimary,
-                                    fontWeight = if (clean) FontWeight.SemiBold else FontWeight.Black,
-                                    fontSize = 14.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    if (clean) {
-                                        if (station.permissionConfirmed) "사용 허가 확인됨" else "사용 허가 확인 필요"
-                                    } else {
-                                        if (station.permissionConfirmed) "PERMISSION CONFIRMED" else "CHECK PERMISSION"
-                                    },
-                                    color = Muted,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = if (clean) FontFamily.SansSerif else ThemeMonoFont,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(onClick = { onEditStation(station) }) {
-                                Icon(Icons.Filled.Edit, contentDescription = "방송국 수정", tint = Muted, modifier = Modifier.size(18.dp))
-                            }
-                            Icon(Icons.Filled.PlayArrow, contentDescription = "재생", tint = palette.accent, modifier = Modifier.size(20.dp))
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-                    Divider(color = Color.White.copy(alpha = 0.07f))
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                        Icon(Icons.Filled.Mic, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(9.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                if (clean) "라디오 녹음" else "RECORDING",
-                                color = TextPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = if (clean) 0.sp else 1.sp
-                            )
-                            Text(
-                                if (clean) {
-                                    if (isRecording) "녹음 중 · MP3" else "인터넷 라디오를 MP3로 녹음"
-                                } else {
-                                    if (isRecording) "RECORDING · MP3 STREAM" else "ICECAST / SHOUTCAST STREAM CAPTURE"
-                                },
-                                color = Muted,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        IconButton(onClick = onToggleRecording, enabled = activeStation != null) {
-                            Icon(
-                                if (isRecording) Icons.Filled.Stop else Icons.Filled.FiberManualRecord,
-                                contentDescription = if (isRecording) "녹음 중지" else "녹음 시작",
-                                tint = if (isRecording) Color(0xFFFF6581) else palette.accent
-                            )
-                        }
-                    }
-                    recordingFile?.let { file ->
+                        Spacer(Modifier.height(2.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                file.name,
-                                color = TextPrimary,
+                                nowArtist.ifBlank { activeStation?.name ?: "음악을 선택해 주세요" },
+                                color = Muted,
                                 fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f, fill = false)
                             )
-                            TextButton(onClick = onExportRecording, enabled = !isRecording) {
-                                Text(if (clean) "파일 저장" else "EXPORT", maxLines = 1)
+                            if (isCasting) {
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    if (clean) "외부 기기" else "CAST",
+                                    color = palette.secondary,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp,
+                                    modifier = Modifier
+                                        .glass(shape = RoundedCornerShape(50), tint = palette.secondary, tintAlpha = 0.16f, strokeAlpha = 0.24f)
+                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
                             }
                         }
                     }
-
-                    Spacer(Modifier.height(6.dp))
-                    Divider(color = Color.White.copy(alpha = 0.07f))
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                        Text(
-                            if (clean) "전환 페이드" else "CROSSFADE",
-                            color = TextPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = if (clean) 0.sp else 1.sp
-                        )
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            if (clean) "${data.fadeSeconds}초" else "${data.fadeSeconds}s",
-                            color = palette.accent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Black,
-                            fontFamily = if (clean) FontFamily.SansSerif else ThemeMonoFont,
-                            maxLines = 1
-                        )
-                    }
-                    Slider(
-                        value = data.fadeSeconds.toFloat(),
-                        onValueChange = { onFadeChanged(it.toInt()) },
-                        valueRange = 0f..10f,
-                        steps = 9,
-                        colors = SliderDefaults.colors(
-                            thumbColor = palette.accent,
-                            activeTrackColor = palette.accent,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.12f)
-                        )
+                    TapIcon(
+                        icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = if (isFavorite) "즐겨찾기 해제" else "즐겨찾기 추가",
+                        onClick = onToggleFavorite,
+                        tint = if (isFavorite) palette.tertiary else Muted,
+                        iconSize = 21.dp,
+                        modifier = Modifier.size(44.dp)
                     )
+                }
+
+                Spacer(Modifier.height(4.dp))
+                if (seekable) {
+                    ThinSeekBar(
+                        fraction = progress,
+                        enabled = true,
+                        accentStart = palette.accent,
+                        accentEnd = palette.secondary,
+                        onScrub = { value -> onSeek((value * playDurationMs).toLong().coerceIn(0L, playDurationMs)) },
+                        trackHeight = 3.dp,
+                        thumbRadius = 5.dp
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(formatPlaybackTime(playPositionMs), color = TextPrimary.copy(alpha = 0.86f), fontSize = 10.sp, fontFamily = ThemeMonoFont)
+                        Text(formatPlaybackTime(playDurationMs), color = Muted, fontSize = 10.sp, fontFamily = ThemeMonoFont)
+                    }
+                } else if (activeStation != null) {
+                    ThinSeekBar(
+                        fraction = 0f,
+                        enabled = false,
+                        accentStart = palette.tertiary,
+                        accentEnd = palette.secondary,
+                        onScrub = {},
+                        trackHeight = 3.dp,
+                        thumbRadius = 5.dp
+                    )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (clean) "실시간 방송 · 탐색할 수 없어요" else "LIVE STREAM · SEEK UNAVAILABLE",
+                            color = palette.tertiary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.4.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isPlaying) {
+                            Text("LIVE", color = palette.tertiary, fontSize = 9.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                        }
+                    }
+                } else {
+                    ThinSeekBar(
+                        fraction = 0f,
+                        enabled = false,
+                        accentStart = palette.accent,
+                        accentEnd = palette.secondary,
+                        onScrub = {},
+                        trackHeight = 3.dp,
+                        thumbRadius = 5.dp
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("--:--", color = Muted, fontSize = 10.sp, fontFamily = ThemeMonoFont)
+                        Text("--:--", color = Muted, fontSize = 10.sp, fontFamily = ThemeMonoFont)
+                    }
                     Text(
-                        if (clean) "방송 전환과 정지 시 음량을 부드럽게 조절합니다." else "Soft transition on station change and stop",
+                        if (queueCount > 0) "재생 정보를 불러오는 중" else "곡을 선택하면 진행 상황이 표시됩니다.",
                         color = Muted,
                         fontSize = 10.sp,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-        }
 
-        if (playerError != null) {
-            Text(playerError, color = Color(0xFFFF7185), fontSize = 11.sp, modifier = Modifier.padding(vertical = 2.dp))
-        }
-        if (notice != null) {
-            TextButton(onClick = onNoticeShown, modifier = Modifier.fillMaxWidth()) {
-                Text(notice, color = palette.accent, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-
-    if (showSleepTimerOptions) {
-        GlassSheet(onDismiss = { showSleepTimerOptions = false }) {
-            Text("취침 타이머", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            if (sleepRemainingSeconds > 0L) {
-                Spacer(Modifier.height(4.dp))
-                Text("남은 시간 ${formatSleepTimerTime(sleepRemainingSeconds)}", color = Muted, fontSize = 12.sp)
-            }
-            Spacer(Modifier.height(12.dp))
-            listOf(15, 30, 45, 60, 90).forEach { minutes ->
                 Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 3.dp)
-                        .glass(shape = RoundedCornerShape(16.dp), tintAlpha = 0.05f, strokeAlpha = 0.16f)
-                        .clickable {
-                            onSetSleepTimer(minutes)
-                            showSleepTimerOptions = false
-                        }
-                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    Modifier.fillMaxWidth().padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.Alarm, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(11.dp))
-                    Text("${minutes}분 후 재생 중지", color = TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    TapIcon(
+                        icon = Icons.Filled.Shuffle,
+                        contentDescription = if (isShuffleEnabled) "셔플 끄기" else "셔플 켜기",
+                        onClick = { if (queueCount > 1) onToggleShuffle() },
+                        tint = if (isShuffleEnabled && queueCount > 1) palette.accent else Muted.copy(alpha = 0.85f),
+                        iconSize = 19.dp,
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    TapIcon(
+                        icon = Icons.Filled.SkipPrevious,
+                        contentDescription = "이전 곡",
+                        onClick = { if (queueCount > 1) onSkipPrevious() },
+                        tint = if (queueCount > 1) Color.White else Color.White.copy(alpha = 0.28f),
+                        iconSize = 32.dp,
+                        modifier = Modifier.size(52.dp)
+                    )
+                    Box(
+                        Modifier
+                            .size(68.dp)
+                            .clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(palette.accent, palette.secondary)))
+                            .clickable(onClick = onTogglePlayback),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (isPlaying) "일시정지" else "재생",
+                            tint = Color(0xFF06070C),
+                            modifier = Modifier.size(38.dp)
+                        )
+                    }
+                    TapIcon(
+                        icon = Icons.Filled.SkipNext,
+                        contentDescription = "다음 곡",
+                        onClick = { if (queueCount > 1) onSkipNext() },
+                        tint = if (queueCount > 1) Color.White else Color.White.copy(alpha = 0.28f),
+                        iconSize = 32.dp,
+                        modifier = Modifier.size(52.dp)
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    TapIcon(
+                        icon = if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                        contentDescription = when (repeatMode) {
+                            Player.REPEAT_MODE_ONE -> "한 곡 반복 중"
+                            Player.REPEAT_MODE_ALL -> "전체 반복 중"
+                            else -> "반복 재생 켜기"
+                        },
+                        onClick = { if (queueCount > 0) onToggleRepeat() },
+                        tint = if (repeatMode != Player.REPEAT_MODE_OFF) palette.accent else Muted.copy(alpha = 0.85f),
+                        iconSize = 19.dp,
+                        modifier = Modifier.size(44.dp)
+                    )
+                }
+
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ToolChip(
+                        token = "EQ",
+                        label = if (eqEnabled) eqPreset.label else "이퀄라이저",
+                        active = eqEnabled,
+                        onClick = { showEqualizer = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ToolChip(
+                        token = formatPlaybackSpeed(playbackSpeed),
+                        label = "속도",
+                        active = normalizedPlaybackSpeed(playbackSpeed) != 1f,
+                        onClick = { showPlaybackTools = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ToolChip(
+                        token = "A-B",
+                        label = describeAbRepeat(abRange),
+                        active = abRange != null || abAnchorMs != null,
+                        onClick = { showPlaybackTools = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ToolChip(
+                        token = "~",
+                        label = if (ambientIsOn) "자연음 켜짐" else "자연음",
+                        active = ambientIsOn,
+                        onClick = { showAmbientMixer = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ToolChip(
+                        token = "R",
+                        label = "영수증",
+                        active = false,
+                        onClick = onOpenReceipt,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.VolumeUp, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(10.dp))
+                    ThinSeekBar(
+                        fraction = outputVolume,
+                        enabled = true,
+                        accentStart = palette.secondary,
+                        accentEnd = palette.accent,
+                        onScrub = onVolumeChange,
+                        modifier = Modifier.weight(1f),
+                        trackHeight = 3.dp,
+                        thumbRadius = 4.5.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "${(outputVolume * 100).toInt()}%",
+                        color = Muted,
+                        fontSize = 10.sp,
+                        fontFamily = ThemeMonoFont,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.width(34.dp)
+                    )
+                }
+
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StageChip(
+                        icon = Icons.Filled.Stop,
+                        label = if (clean) "정지" else "STOP",
+                        tint = palette.tertiary,
+                        onClick = onStop,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StageChip(
+                        icon = Icons.Filled.Alarm,
+                        label = if (sleepRemainingSeconds > 0L) formatSleepTimerTime(sleepRemainingSeconds) else if (clean) "취침 타이머" else "SLEEP",
+                        tint = palette.secondary,
+                        onClick = { showSleepTimerOptions = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                    StageChip(
+                        icon = Icons.Filled.CheckCircle,
+                        label = if (clean) "${playStreak}일 연속" else "${playStreak} DAYS",
+                        tint = palette.accent,
+                        onClick = {},
+                        enabled = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                playerError?.let { message ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(message, color = Color(0xFFFF7185), fontSize = 11.sp, lineHeight = 16.sp)
+                }
+                notice?.let { message ->
+                    TextButton(onClick = onNoticeShown, modifier = Modifier.fillMaxWidth()) {
+                        Text(message, color = palette.accent, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
+            if (showSleepTimerOptions) {
+                GlassSheet(onDismiss = { showSleepTimerOptions = false }) {
+                    Text("취침 타이머", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    if (sleepRemainingSeconds > 0L) {
+                        Spacer(Modifier.height(4.dp))
+                        Text("남은 시간 ${formatSleepTimerTime(sleepRemainingSeconds)}", color = Muted, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    listOf(15, 30, 45, 60, 90).forEach { minutes ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp)
+                                .glass(shape = RoundedCornerShape(16.dp), tintAlpha = 0.05f, strokeAlpha = 0.16f)
+                                .clickable {
+                                    onSetSleepTimer(minutes)
+                                    showSleepTimerOptions = false
+                                }
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.Alarm, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(11.dp))
+                            Text("${minutes}분 후 재생 중지", color = TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        }
+                    }
+                    if (sleepRemainingSeconds > 0L) {
+                        TextButton(
+                            onClick = {
+                                onCancelSleepTimer()
+                                showSleepTimerOptions = false
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("타이머 취소", color = palette.tertiary) }
+                    }
+                    TextButton(onClick = { showSleepTimerOptions = false }, modifier = Modifier.fillMaxWidth()) {
+                        Text("닫기", color = Muted)
+                    }
                 }
             }
-            if (sleepRemainingSeconds > 0L) {
-                TextButton(
-                    onClick = {
-                        onCancelSleepTimer()
-                        showSleepTimerOptions = false
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("타이머 취소", color = palette.tertiary) }
-            }
-            TextButton(onClick = { showSleepTimerOptions = false }, modifier = Modifier.fillMaxWidth()) {
-                Text("닫기", color = Muted)
-            }
-        }
-    }
 
-    if (showEqualizer) {
-        GlassSheet(onDismiss = { showEqualizer = false }) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.weight(1f)) {
-                    Text("10밴드 이퀄라이저", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            if (showEqualizer) {
+                GlassSheet(onDismiss = { showEqualizer = false }) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.weight(1f)) {
+                            Text("10밴드 이퀄라이저", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (eqSupported) "재생 세션에 연결됨 · 밴드를 움직이면 커스텀으로 저장됩니다."
+                                else "재생을 시작하면 연결됩니다. 기기·출력이 지원하지 않으면 설정만 저장됩니다.",
+                                color = Muted,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp
+                            )
+                        }
+                        Switch(checked = eqEnabled, onCheckedChange = onEqEnabledChanged)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        EqualizerPreset.values().filter { it != EqualizerPreset.CUSTOM }.forEach { option ->
+                            val selected = eqPreset == option
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .background(
+                                        if (selected) palette.accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f),
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (selected) palette.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f),
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { onEqPresetSelected(option) }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    option.label,
+                                    color = if (selected) TextPrimary else Muted,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Column(Modifier.fillMaxWidth()) {
+                        eqGains.forEachIndexed { index, gain ->
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    equalizerBandLabel(index),
+                                    color = Muted,
+                                    fontSize = 9.sp,
+                                    fontFamily = ThemeMonoFont,
+                                    modifier = Modifier.width(34.dp)
+                                )
+                                Slider(
+                                    value = gain,
+                                    onValueChange = { value -> onEqGainChanged(index, value) },
+                                    valueRange = EQUALIZER_MIN_GAIN_DB..EQUALIZER_MAX_GAIN_DB,
+                                    modifier = Modifier.weight(1f),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = palette.accent,
+                                        activeTrackColor = palette.accent,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.12f)
+                                    )
+                                )
+                                Text(
+                                    String.format(Locale.US, "%+.1f", gain),
+                                    color = TextPrimary.copy(alpha = 0.86f),
+                                    fontSize = 9.sp,
+                                    fontFamily = ThemeMonoFont,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.width(36.dp)
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (eqEnabled) "켜짐 · ${eqPreset.label}" else "꺼짐",
+                            color = palette.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        TextButton(onClick = { onEqPresetSelected(EqualizerPreset.FLAT) }) { Text("초기화", color = Muted) }
+                    }
+                }
+            }
+
+            if (showPlaybackTools) {
+                GlassSheet(onDismiss = { showPlaybackTools = false }) {
+                    Text("재생 속도와 구간 반복", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("0.8배에서 1.5배까지 · 방송·외부 기기 재생에는 적용되지 않을 수 있습니다.", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        PLAYBACK_SPEED_OPTIONS.forEach { speed ->
+                            val selected = normalizedPlaybackSpeed(speed) == normalizedPlaybackSpeed(playbackSpeed)
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .background(
+                                        if (selected) palette.accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f),
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (selected) palette.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f),
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { onSpeedSelected(speed) }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    formatPlaybackSpeed(speed),
+                                    color = if (selected) TextPrimary else Muted,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Divider(color = Color.White.copy(alpha = 0.10f))
+                    Spacer(Modifier.height(10.dp))
+                    Text("A-B 구간 반복", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        if (eqSupported) "재생 세션에 연결됨 · 밴드를 움직이면 커스텀으로 저장됩니다."
-                        else "재생을 시작하면 연결됩니다. 기기·출력이 지원하지 않으면 설정만 저장됩니다.",
+                        when {
+                            abRange != null -> "${describeAbRepeat(abRange)} 구간을 반복하고 있습니다."
+                            abAnchorMs != null -> "A ${formatAbRepeatTime(abAnchorMs)} 지점 · B 지점에서 한 번 더 누르세요."
+                            else -> "재생 중인 곡에서 A 지점, B 지점 순서로 누르면 그 구간만 반복합니다."
+                        },
+                        color = Muted,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                    ) {
+                        GlassPill(onClick = onAbPressed, modifier = Modifier.weight(1f), emphasized = abAnchorMs != null) {
+                            Text(
+                                when {
+                                    abAnchorMs != null -> "B 지점"
+                                    abRange != null -> "다시 지정"
+                                    else -> "A 지점"
+                                },
+                                color = TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                        GlassPill(onClick = onAbClear, modifier = Modifier.weight(1f)) {
+                            Text("해제", color = TextPrimary, fontSize = 12.sp, maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            if (showAmbientMixer) {
+                GlassSheet(onDismiss = { showAmbientMixer = false }) {
+                    Text("자연음 믹서", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "음악 위에 빗소리·파도·장작불을 겹쳐 들려줍니다. 볼륨은 음악과 따로 조절됩니다.",
                         color = Muted,
                         fontSize = 11.sp,
                         lineHeight = 16.sp
                     )
-                }
-                Switch(checked = eqEnabled, onCheckedChange = onEqEnabledChanged)
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                EqualizerPreset.values().filter { it != EqualizerPreset.CUSTOM }.forEach { option ->
-                    val selected = eqPreset == option
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .background(
-                                if (selected) palette.accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f),
-                                RoundedCornerShape(12.dp)
+                    Spacer(Modifier.height(10.dp))
+                    AmbientLayer.values().forEach { layer ->
+                        val level = ambientLevels.getOrElse(layer.ordinal) { 0f }
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.width(66.dp)) {
+                                Text(layer.label, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text(layer.hint, color = Muted, fontSize = 8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Slider(
+                                value = level,
+                                onValueChange = { value -> onAmbientLayerChanged(layer.ordinal, value) },
+                                valueRange = 0f..1f,
+                                modifier = Modifier.weight(1f),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = palette.secondary,
+                                    activeTrackColor = palette.secondary,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.12f)
+                                )
                             )
-                            .border(
-                                1.dp,
-                                if (selected) palette.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f),
-                                RoundedCornerShape(12.dp)
+                            Text(
+                                "${(level * 100).toInt()}%",
+                                color = Muted,
+                                fontSize = 9.sp,
+                                fontFamily = ThemeMonoFont,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.width(34.dp)
                             )
-                            .clickable { onEqPresetSelected(option) }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            option.label,
-                            color = if (selected) TextPrimary else Muted,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        }
                     }
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            Column(Modifier.fillMaxWidth()) {
-                eqGains.forEachIndexed { index, gain ->
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            equalizerBandLabel(index),
-                            color = Muted,
-                            fontSize = 9.sp,
-                            fontFamily = ThemeMonoFont,
-                            modifier = Modifier.width(34.dp)
-                        )
+                    Divider(color = Color.White.copy(alpha = 0.10f))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                        Text("전체 볼륨", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(66.dp))
                         Slider(
-                            value = gain,
-                            onValueChange = { value -> onEqGainChanged(index, value) },
-                            valueRange = EQUALIZER_MIN_GAIN_DB..EQUALIZER_MAX_GAIN_DB,
+                            value = ambientMaster,
+                            onValueChange = onAmbientMasterChanged,
+                            valueRange = 0f..1f,
                             modifier = Modifier.weight(1f),
                             colors = SliderDefaults.colors(
                                 thumbColor = palette.accent,
@@ -2920,193 +3138,288 @@ private fun RadioScreen(
                             )
                         )
                         Text(
-                            String.format(Locale.US, "%+.1f", gain),
-                            color = TextPrimary.copy(alpha = 0.86f),
+                            "${(ambientMaster * 100).toInt()}%",
+                            color = Muted,
                             fontSize = 9.sp,
                             fontFamily = ThemeMonoFont,
                             textAlign = TextAlign.End,
-                            modifier = Modifier.width(36.dp)
+                            modifier = Modifier.width(34.dp)
                         )
                     }
+                    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = onAmbientStop) { Text("모두 끄기", color = palette.tertiary) }
+                        TextButton(onClick = { showAmbientMixer = false }) { Text("닫기", color = Muted) }
+                    }
                 }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    if (eqEnabled) "켜짐 · ${eqPreset.label}" else "꺼짐",
-                    color = palette.accent,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                TextButton(onClick = { onEqPresetSelected(EqualizerPreset.FLAT) }) { Text("초기화", color = Muted) }
             }
         }
     }
+}
 
-    if (showPlaybackTools) {
-        GlassSheet(onDismiss = { showPlaybackTools = false }) {
-            Text("재생 속도와 구간 반복", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("0.8배에서 1.5배까지 · 방송·외부 기기 재생에는 적용되지 않을 수 있습니다.", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                PLAYBACK_SPEED_OPTIONS.forEach { speed ->
-                    val selected = normalizedPlaybackSpeed(speed) == normalizedPlaybackSpeed(playbackSpeed)
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .background(
-                                if (selected) palette.accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f),
-                                RoundedCornerShape(12.dp)
-                            )
-                            .border(
-                                1.dp,
-                                if (selected) palette.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f),
-                                RoundedCornerShape(12.dp)
-                            )
-                            .clickable { onSpeedSelected(speed) }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            formatPlaybackSpeed(speed),
-                            color = if (selected) TextPrimary else Muted,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
+/** Compact radio tab: station list and recording only. The player lives in the mini player / full screen view. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun RadioScreen(
+    modifier: Modifier,
+    data: AppData,
+    activeStation: Station?,
+    isPlaying: Boolean,
+    isRecording: Boolean,
+    recordingFile: java.io.File?,
+    notice: String?,
+    onNoticeShown: () -> Unit,
+    onAddStation: () -> Unit,
+    onEditStation: (Station) -> Unit,
+    onPlayStation: (Station) -> Unit,
+    onToggleRecording: () -> Unit,
+    onExportRecording: () -> Unit,
+    onFadeChanged: (Int) -> Unit
+) {
+    val palette = LocalThemePalette.current
+    val clean = palette.theme == VisualTheme.CLEAN
+    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var stationSearchQuery by rememberSaveable { mutableStateOf("") }
+    val filteredStations = if (stationSearchQuery.isBlank()) data.stations else filterStationsForSearch(data.stations, stationSearchQuery)
+
+    Column(modifier.fillMaxSize().filmGrain().padding(horizontal = 16.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BrandMark(size = 32.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("라디오", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = ThemeDisplayFont)
+                Text("인터넷 라디오 · 녹음", color = Muted, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            TapIcon(
+                icon = Icons.Filled.Search,
+                contentDescription = "방송국 검색",
+                onClick = { showSearch = !showSearch; if (!showSearch) stationSearchQuery = "" },
+                tint = if (showSearch) palette.accent else Muted,
+                iconSize = 20.dp,
+                modifier = Modifier.size(40.dp)
+            )
+            TapIcon(
+                icon = Icons.Filled.Add,
+                contentDescription = "방송국 추가",
+                onClick = onAddStation,
+                tint = palette.accent,
+                iconSize = 22.dp,
+                modifier = Modifier.size(40.dp)
+            )
+            AudioOutputButton()
+        }
+
+        if (showSearch) {
+            OutlinedTextField(
+                value = stationSearchQuery,
+                onValueChange = { stationSearchQuery = it },
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
+                placeholder = { Text("방송국 이름 검색", fontSize = 12.sp) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp)) },
+                trailingIcon = {
+                    if (stationSearchQuery.isNotBlank()) {
+                        IconButton(onClick = { stationSearchQuery = "" }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Filled.Close, contentDescription = "검색어 지우기", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = palette.accent.copy(alpha = 0.55f),
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
+                    focusedContainerColor = Color.White.copy(alpha = 0.05f),
+                    unfocusedContainerColor = Color.White.copy(alpha = 0.03f),
+                    cursorColor = palette.accent,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary,
+                    focusedPlaceholderColor = Muted,
+                    unfocusedPlaceholderColor = Muted
+                )
+            )
+        }
+
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (clean) "내 방송국" else "YOUR STATIONS",
+                color = palette.secondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = if (clean) 0.sp else 1.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                if (stationSearchQuery.isBlank()) data.stations.size.toString().padStart(2, '0') else "${filteredStations.size}/${data.stations.size}",
+                color = Muted,
+                fontSize = 10.sp,
+                fontFamily = ThemeMonoFont
+            )
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+            contentPadding = PaddingValues(bottom = 6.dp)
+        ) {
+            if (data.stations.isEmpty()) {
+                item {
+                    Column(Modifier.fillMaxWidth().glass(shape = RoundedCornerShape(18.dp)).padding(16.dp)) {
+                        Text("등록된 방송국이 없습니다", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text("+ 버튼으로 사용 허가를 확인한 스트림 주소를 추가하세요.", color = Muted, fontSize = 11.5.sp, modifier = Modifier.padding(top = 4.dp))
                     }
                 }
+            } else if (filteredStations.isEmpty()) {
+                item {
+                    Text("검색 결과가 없습니다.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 16.dp))
+                }
             }
-            Spacer(Modifier.height(14.dp))
-            Divider(color = Color.White.copy(alpha = 0.10f))
-            Spacer(Modifier.height(10.dp))
-            Text("A-B 구간 반복", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            Text(
-                when {
-                    abRange != null -> "${describeAbRepeat(abRange)} 구간을 반복하고 있습니다."
-                    abAnchorMs != null -> "A ${formatAbRepeatTime(abAnchorMs)} 지점 · B 지점에서 한 번 더 누르세요."
-                    else -> "재생 중인 곡에서 A 지점, B 지점 순서로 누르면 그 구간만 반복합니다."
-                },
-                color = Muted,
-                fontSize = 11.sp,
-                lineHeight = 16.sp,
-                modifier = Modifier.padding(top = 2.dp)
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-            ) {
-                GlassPill(onClick = onAbPressed, modifier = Modifier.weight(1f), emphasized = abAnchorMs != null) {
+            items(filteredStations, key = { it.id }) { station ->
+                val isActive = activeStation?.id == station.id
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glass(
+                            shape = RoundedCornerShape(14.dp),
+                            tint = if (isActive) palette.accent else Color.White,
+                            tintAlpha = if (isActive) 0.10f else 0.03f,
+                            strokeAlpha = if (isActive) 0.26f else 0.12f
+                        )
+                        .clickable { onPlayStation(station) }
+                        .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .size(36.dp)
+                            .background(
+                                Brush.linearGradient(listOf(palette.accent.copy(alpha = 0.30f), palette.secondary.copy(alpha = 0.20f))),
+                                RoundedCornerShape(12.dp)
+                            )
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.Radio,
+                            contentDescription = null,
+                            tint = if (isActive && isPlaying) palette.accent else Color.White.copy(alpha = 0.82f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            station.name,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            when {
+                                isActive && isPlaying -> if (clean) "재생 중 · 실시간" else "PLAYING · LIVE"
+                                station.permissionConfirmed -> if (clean) "사용 허가 확인됨" else "PERMISSION CONFIRMED"
+                                else -> if (clean) "사용 허가 확인 필요" else "CHECK PERMISSION"
+                            },
+                            color = if (isActive && isPlaying) palette.accent else Muted,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TapIcon(
+                        icon = Icons.Filled.Edit,
+                        contentDescription = "방송국 수정",
+                        onClick = { onEditStation(station) },
+                        tint = Muted,
+                        iconSize = 16.dp,
+                        modifier = Modifier.size(36.dp)
+                    )
+                    Box(
+                        Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(palette.accent.copy(alpha = 0.16f))
+                            .clickable { onPlayStation(station) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = "${station.name} 재생", tint = palette.accent, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(2.dp))
+                }
+            }
+        }
+
+        Column(
+            Modifier.fillMaxWidth().padding(bottom = 8.dp).glass(shape = RoundedCornerShape(16.dp), tintAlpha = 0.05f, strokeAlpha = 0.16f).padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Mic, contentDescription = null, tint = palette.accent, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
                     Text(
-                        when {
-                            abAnchorMs != null -> "B 지점"
-                            abRange != null -> "다시 지정"
-                            else -> "A 지점"
-                        },
+                        if (clean) "라디오 녹음" else "RECORDING",
                         color = TextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
-                }
-                GlassPill(onClick = onAbClear, modifier = Modifier.weight(1f)) {
-                    Text("해제", color = TextPrimary, fontSize = 12.sp, maxLines = 1)
-                }
-            }
-        }
-    }
-
-    if (showAmbientMixer) {
-        GlassSheet(onDismiss = { showAmbientMixer = false }) {
-            Text("자연음 믹서", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text(
-                "음악 위에 빗소리·파도·장작불을 겹쳐 들려줍니다. 볼륨은 음악과 따로 조절됩니다.",
-                color = Muted,
-                fontSize = 11.sp,
-                lineHeight = 16.sp
-            )
-            Spacer(Modifier.height(10.dp))
-            AmbientLayer.values().forEach { layer ->
-                val level = ambientLevels.getOrElse(layer.ordinal) { 0f }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.width(66.dp)) {
-                        Text(
-                            layer.label,
-                            color = TextPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                        Text(
-                            layer.hint,
-                            color = Muted,
-                            fontSize = 8.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Slider(
-                        value = level,
-                        onValueChange = { value -> onAmbientLayerChanged(layer.ordinal, value) },
-                        valueRange = 0f..1f,
-                        modifier = Modifier.weight(1f),
-                        colors = SliderDefaults.colors(
-                            thumbColor = palette.secondary,
-                            activeTrackColor = palette.secondary,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.12f)
-                        )
-                    )
                     Text(
-                        "${(level * 100).toInt()}%",
+                        when {
+                            isRecording -> if (clean) "녹음 중 · MP3" else "RECORDING · MP3"
+                            recordingFile != null -> recordingFile.name
+                            else -> if (clean) "인터넷 라디오를 MP3로 녹음" else "ICECAST / SHOUTCAST CAPTURE"
+                        },
                         color = Muted,
                         fontSize = 9.sp,
-                        fontFamily = ThemeMonoFont,
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.width(34.dp)
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+                if (recordingFile != null) {
+                    TextButton(onClick = onExportRecording, enabled = !isRecording) {
+                        Text(if (clean) "저장" else "EXPORT", fontSize = 11.sp, maxLines = 1)
+                    }
+                }
+                TapIcon(
+                    icon = if (isRecording) Icons.Filled.Stop else Icons.Filled.FiberManualRecord,
+                    contentDescription = if (isRecording) "녹음 중지" else "녹음 시작",
+                    onClick = { if (activeStation != null) onToggleRecording() },
+                    tint = if (isRecording) Color(0xFFFF6581) else if (activeStation != null) palette.accent else Muted.copy(alpha = 0.4f),
+                    iconSize = 20.dp,
+                    modifier = Modifier.size(40.dp)
+                )
             }
-            Divider(color = Color.White.copy(alpha = 0.10f))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "전체 볼륨",
-                    color = TextPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.width(66.dp)
-                )
-                Slider(
-                    value = ambientMaster,
-                    onValueChange = onAmbientMasterChanged,
-                    valueRange = 0f..1f,
-                    modifier = Modifier.weight(1f),
-                    colors = SliderDefaults.colors(
-                        thumbColor = palette.accent,
-                        activeTrackColor = palette.accent,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.12f)
-                    )
-                )
-                Text(
-                    "${(ambientMaster * 100).toInt()}%",
+                    if (clean) "전환 페이드 ${data.fadeSeconds}초" else "CROSSFADE ${data.fadeSeconds}s",
                     color = Muted,
-                    fontSize = 9.sp,
-                    fontFamily = ThemeMonoFont,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.width(34.dp)
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+                Spacer(Modifier.width(10.dp))
+                ThinSeekBar(
+                    fraction = data.fadeSeconds / 10f,
+                    enabled = true,
+                    accentStart = palette.secondary,
+                    accentEnd = palette.accent,
+                    onScrub = { value -> onFadeChanged((value * 10f).roundToInt().coerceIn(0, 10)) },
+                    modifier = Modifier.weight(1f),
+                    trackHeight = 2.dp,
+                    thumbRadius = 4.dp
                 )
             }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 6.dp),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton(onClick = onAmbientStop) { Text("모두 끄기", color = palette.tertiary) }
-                TextButton(onClick = { showAmbientMixer = false }) { Text("닫기", color = Muted) }
+        }
+
+        notice?.let { message ->
+            TextButton(onClick = onNoticeShown, modifier = Modifier.fillMaxWidth()) {
+                Text(message, color = palette.accent, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -3233,154 +3546,211 @@ private fun LibraryScreen(
     onPlayPlaylist: (List<LocalTrack>) -> Unit,
     onRemoveTrack: (String) -> Unit,
     onDeletePlaylist: (Playlist) -> Unit,
-    onPersistTracks: (List<LocalTrack>) -> Unit
+    onPersistTracks: (List<LocalTrack>) -> Unit,
+    nowPlayingTrackId: String?,
+    isPlaying: Boolean,
+    onOpenPlayer: () -> Unit
 ) {
     val context = LocalContext.current
+    val palette = LocalThemePalette.current
+    val clean = palette.theme == VisualTheme.CLEAN
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val tracks = uris.mapNotNull { uri ->
             runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                persistReadPermission(context, uri)
                 readTrackMetadata(context, uri)
             }.getOrNull()
         }
         if (tracks.isNotEmpty()) onPersistTracks(tracks)
     }
     var showPlaylistList by remember { mutableStateOf(false) }
-    val clean = LocalThemePalette.current.theme == VisualTheme.CLEAN
+    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var trackSearchQuery by rememberSaveable { mutableStateOf("") }
     val selected = data.playlists.firstOrNull { it.id == selectedPlaylistId } ?: data.playlists.firstOrNull()
     val playlistTracks = selected?.trackIds.orEmpty().mapNotNull { id -> data.tracks.firstOrNull { it.id == id } }
-    var trackSearchQuery by rememberSaveable { mutableStateOf("") }
     val displayTracks = if (trackSearchQuery.isBlank()) playlistTracks else filterTracksForSearch(data.tracks, trackSearchQuery)
     val selectedTrackIds = selected?.trackIds?.toSet().orEmpty()
 
-    Column(modifier.fillMaxSize().filmGrain().padding(horizontal = 18.dp)) {
-        Text(if (clean) "내 보관함" else "YOUR LIBRARY", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = if (clean) 0.sp else 1.3.sp, modifier = Modifier.padding(top = 14.dp))
-        Text("내 음악", color = TextPrimary, fontSize = 27.sp, fontWeight = FontWeight.Bold, fontFamily = ThemeDisplayFont)
-        Text("MP3, FLAC 등 기기의 음악 파일", color = Muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            GlassPill(onClick = { showPlaylistList = true }, modifier = Modifier.weight(1f)) {
-                Icon(Icons.Filled.QueueMusic, contentDescription = null, tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(6.dp))
+    Column(modifier.fillMaxSize().filmGrain().padding(horizontal = 14.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
                 Text(
-                    selected?.name ?: "플레이리스트 선택",
+                    "내 음악",
                     color = TextPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = ThemeDisplayFont,
+                    maxLines = 1
+                )
+                Text(
+                    selected?.name ?: "내 플레이리스트",
+                    color = Muted,
+                    fontSize = 10.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            GlassPill(onClick = { picker.launch(arrayOf("audio/*")) }, emphasized = true) {
-                Icon(Icons.Filled.Add, contentDescription = null, tint = Color(0xFF06070C), modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("파일 추가", color = Color(0xFF06070C), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-        GlassPill(
-            onClick = onOpenFtp,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            horizontalArrangement = Arrangement.Start
-        ) {
-            Icon(Icons.Filled.Cloud, contentDescription = null, tint = SecondaryAccent, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                if (ftpServers.isEmpty()) "FTP/FTPS 서버에서 음악 찾기" else "FTP/FTPS 음악 서버 · ${ftpServers.size}개",
-                color = TextPrimary,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            TapIcon(
+                icon = Icons.Filled.QueueMusic,
+                contentDescription = "플레이리스트 선택",
+                onClick = { showPlaylistList = true },
+                tint = if (clean) Color.White.copy(alpha = 0.84f) else palette.secondary,
+                iconSize = 21.dp,
+                modifier = Modifier.size(38.dp)
             )
-        }
-        GlassPill(
-            onClick = onOpenTelegram,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            horizontalArrangement = Arrangement.Start
-        ) {
-            Icon(Icons.Filled.Cloud, contentDescription = null, tint = Accent, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "Telegram Saved Messages에서 음악 가져오기",
-                color = TextPrimary,
-                fontSize = 12.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        OutlinedTextField(
-            value = trackSearchQuery,
-            onValueChange = { trackSearchQuery = it },
-            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-            singleLine = true,
-            placeholder = { Text("제목·아티스트·파일명 검색", fontSize = 13.sp) },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Muted) },
-            trailingIcon = {
-                if (trackSearchQuery.isNotBlank()) {
-                    IconButton(onClick = { trackSearchQuery = "" }) { Icon(Icons.Filled.Close, contentDescription = "검색어 지우기") }
-                }
-            },
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Accent.copy(alpha = 0.55f),
-                unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
-                focusedContainerColor = Color.White.copy(alpha = 0.05f),
-                unfocusedContainerColor = Color.White.copy(alpha = 0.03f),
-                cursorColor = Accent,
-                focusedTextColor = TextPrimary,
-                unfocusedTextColor = TextPrimary,
-                focusedPlaceholderColor = Muted,
-                unfocusedPlaceholderColor = Muted
-            )
-        )
-        notice?.let { message ->
-            TextButton(onClick = onNoticeShown, modifier = Modifier.fillMaxWidth()) {
-                Text(message, color = Accent, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(if (trackSearchQuery.isBlank()) "${playlistTracks.size}곡" else "${displayTracks.size}곡 검색 결과", color = Muted, fontSize = 11.sp, fontFamily = if (clean) FontFamily.SansSerif else FontFamily.Monospace, letterSpacing = if (clean) 0.sp else 0.5.sp, maxLines = 1)
-            if (displayTracks.isNotEmpty()) {
-                TextButton(onClick = { onPlayPlaylist(displayTracks) }) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                    Text("전체 재생")
+            Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(palette.accent, palette.secondary)))
+                        .clickable { picker.launch(arrayOf("audio/*")) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "파일 추가", tint = Color(0xFF06070C), modifier = Modifier.size(20.dp))
                 }
             }
-            TextButton(onClick = onCreatePlaylist) { Text("새 플레이리스트") }
-        }
-        if (displayTracks.isEmpty()) {
-            Column(
-                Modifier.fillMaxWidth().glass(shape = RoundedCornerShape(22.dp)).padding(20.dp)
-            ) {
-                Text(if (trackSearchQuery.isBlank()) "아직 곡이 없습니다" else "검색 결과가 없습니다", color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                Text(if (trackSearchQuery.isBlank()) "파일 추가를 눌러 기기에서 MP3·FLAC 파일을 선택하세요." else "제목, 아티스트 또는 파일명을 확인해 보세요.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-            }
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(displayTracks, key = { _, track -> track.id }) { index, track ->
-                    Row(
+            Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                TapIcon(
+                    icon = Icons.Filled.Cloud,
+                    contentDescription = if (ftpServers.isEmpty()) "FTP/FTPS 서버에서 음악 찾기" else "FTP/FTPS 음악 서버 ${ftpServers.size}개",
+                    onClick = onOpenFtp,
+                    tint = palette.secondary,
+                    iconSize = 20.dp,
+                    modifier = Modifier.size(34.dp)
+                )
+                if (ftpServers.isNotEmpty()) {
+                    Box(
                         Modifier
-                            .fillMaxWidth()
-                            .glass(shape = RoundedCornerShape(18.dp), tintAlpha = 0.04f, strokeAlpha = 0.14f)
-                            .clickable { onPlayTrack(track) }
-                            .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .align(Alignment.TopEnd)
+                            .padding(top = 2.dp, end = 1.dp)
+                            .size(13.dp)
+                            .clip(CircleShape)
+                            .background(palette.accent),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text((index + 1).toString().padStart(2, '0'), color = Accent, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(track.title, color = TextPrimary, fontWeight = FontWeight.Medium, fontFamily = ThemeDisplayFont, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(listOf(track.artist, track.album).filter(String::isNotBlank).joinToString(" · "), color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            formatFlacLabel(track)?.let { label ->
-                                Text(label, color = Accent, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Monospace)
-                            }
-                        }
-                        if (selectedTrackIds.contains(track.id)) {
-                            IconButton(onClick = { onRemoveTrack(track.id) }) { Icon(Icons.Filled.Delete, contentDescription = "플레이리스트에서 제거", tint = Muted) }
+                        Text(ftpServers.size.toString(), color = Color(0xFF06070C), fontSize = 8.sp, fontWeight = FontWeight.Black)
+                    }
+                }
+            }
+            TapIcon(
+                icon = Icons.Filled.Send,
+                contentDescription = "Telegram Saved Messages에서 음악 가져오기",
+                onClick = onOpenTelegram,
+                tint = palette.accent,
+                iconSize = 19.dp,
+                modifier = Modifier.size(38.dp)
+            )
+            TapIcon(
+                icon = Icons.Filled.Search,
+                contentDescription = "곡 검색",
+                onClick = {
+                    showSearch = !showSearch
+                    if (!showSearch) trackSearchQuery = ""
+                },
+                tint = if (showSearch) palette.accent else Muted,
+                iconSize = 20.dp,
+                modifier = Modifier.size(38.dp)
+            )
+        }
+
+        if (showSearch) {
+            OutlinedTextField(
+                value = trackSearchQuery,
+                onValueChange = { trackSearchQuery = it },
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
+                placeholder = { Text("제목·아티스트·파일명 검색", fontSize = 12.sp) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp)) },
+                trailingIcon = {
+                    if (trackSearchQuery.isNotBlank()) {
+                        IconButton(onClick = { trackSearchQuery = "" }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Filled.Close, contentDescription = "검색어 지우기", modifier = Modifier.size(16.dp))
                         }
                     }
+                },
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = palette.accent.copy(alpha = 0.55f),
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
+                    focusedContainerColor = Color.White.copy(alpha = 0.05f),
+                    unfocusedContainerColor = Color.White.copy(alpha = 0.03f),
+                    cursorColor = palette.accent,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary,
+                    focusedPlaceholderColor = Muted,
+                    unfocusedPlaceholderColor = Muted
+                )
+            )
+        }
+
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (trackSearchQuery.isBlank()) "${playlistTracks.size}곡" else "${displayTracks.size}곡 검색",
+                color = Muted,
+                fontSize = 11.sp,
+                fontFamily = if (clean) FontFamily.SansSerif else FontFamily.Monospace,
+                maxLines = 1
+            )
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { if (displayTracks.isNotEmpty()) onPlayPlaylist(displayTracks) }, enabled = displayTracks.isNotEmpty()) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(2.dp))
+                Text(if (clean) "전체 재생" else "PLAY ALL", fontSize = 12.sp, maxLines = 1)
+            }
+            TextButton(onClick = onCreatePlaylist) {
+                Text(if (clean) "새 목록" else "NEW LIST", fontSize = 12.sp, maxLines = 1)
+            }
+        }
+
+        notice?.let { message ->
+            TextButton(onClick = onNoticeShown, modifier = Modifier.fillMaxWidth()) {
+                Text(message, color = palette.accent, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+
+        if (displayTracks.isEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(top = 8.dp).glass(shape = RoundedCornerShape(18.dp)).padding(18.dp)) {
+                Text(
+                    if (trackSearchQuery.isBlank()) "아직 곡이 없습니다" else "검색 결과가 없습니다",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp
+                )
+                Text(
+                    if (trackSearchQuery.isBlank()) "상단 + 버튼으로 기기의 MP3·FLAC 파일을 추가하세요." else "제목, 아티스트 또는 파일명을 확인해 보세요.",
+                    color = Muted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(top = 2.dp, bottom = 8.dp)
+            ) {
+                itemsIndexed(displayTracks, key = { _, track -> track.id }) { index, track ->
+                    val isCurrent = track.id == nowPlayingTrackId
+                    LibraryTrackRow(
+                        index = index,
+                        track = track,
+                        isCurrent = isCurrent,
+                        isPlaying = isPlaying,
+                        canRemove = selectedTrackIds.contains(track.id),
+                        accent = palette.accent,
+                        onPlay = { onPlayTrack(track) },
+                        onOpenPlayer = onOpenPlayer,
+                        onRemove = { onRemoveTrack(track.id) }
+                    )
                 }
             }
         }
     }
+
     if (showPlaylistList) {
         GlassSheet(onDismiss = { showPlaylistList = false }) {
             Text("플레이리스트", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -3406,21 +3776,168 @@ private fun LibraryScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("${playlist.name}", color = if (isCurrent) Accent else TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            playlist.name,
+                            color = if (isCurrent) Accent else TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text("${tracks.size}곡", color = Muted, fontSize = 10.sp)
                     }
-                    IconButton(onClick = { onSharePlaylist(playlist, tracks) }, enabled = tracks.isNotEmpty()) {
-                        Icon(Icons.Filled.Share, contentDescription = "${playlist.name} 공유", tint = if (tracks.isNotEmpty()) Accent else Muted, modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = { onDeletePlaylist(playlist) }) {
-                        Icon(Icons.Filled.Delete, contentDescription = "플레이리스트 삭제", tint = Muted, modifier = Modifier.size(18.dp))
-                    }
+                    TapIcon(
+                        icon = Icons.Filled.Share,
+                        contentDescription = "${playlist.name} 공유",
+                        onClick = { if (tracks.isNotEmpty()) onSharePlaylist(playlist, tracks) },
+                        tint = if (tracks.isNotEmpty()) Accent else Muted,
+                        iconSize = 18.dp,
+                        modifier = Modifier.size(38.dp)
+                    )
+                    TapIcon(
+                        icon = Icons.Filled.Delete,
+                        contentDescription = "플레이리스트 삭제",
+                        onClick = { onDeletePlaylist(playlist) },
+                        tint = Muted,
+                        iconSize = 18.dp,
+                        modifier = Modifier.size(38.dp)
+                    )
                 }
             }
             Spacer(Modifier.height(6.dp))
             TextButton(onClick = { showPlaylistList = false }, modifier = Modifier.fillMaxWidth()) {
                 Text("닫기", color = Muted)
             }
+        }
+    }
+}
+
+/** Thin reference-style track row: small art thumbnail, title, artist/format, current track accented. */
+@Composable
+private fun LibraryTrackRow(
+    index: Int,
+    track: LocalTrack,
+    isCurrent: Boolean,
+    isPlaying: Boolean,
+    canRemove: Boolean,
+    accent: Color,
+    onPlay: () -> Unit,
+    onOpenPlayer: () -> Unit,
+    onRemove: () -> Unit
+) {
+    val format = formatFlacLabel(track)
+    val subtitle = listOf(track.artist, format).filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isCurrent) Color.White.copy(alpha = 0.055f) else Color.Transparent)
+            .clickable(onClick = onPlay)
+            .padding(horizontal = 4.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            (index + 1).toString().padStart(2, '0'),
+            color = if (isCurrent) accent else Muted.copy(alpha = 0.55f),
+            fontSize = 9.sp,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier.width(20.dp),
+            textAlign = TextAlign.Center
+        )
+        Box(Modifier.clickable(onClick = onOpenPlayer)) {
+            TrackThumbnail(track = track, isCurrent = isCurrent, accent = accent)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                track.title,
+                color = if (isCurrent) accent else TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                subtitle.ifBlank { "알 수 없는 아티스트" },
+                color = if (isCurrent) accent.copy(alpha = 0.78f) else Muted,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (canRemove) {
+            TapIcon(
+                icon = Icons.Filled.Delete,
+                contentDescription = "플레이리스트에서 제거",
+                onClick = onRemove,
+                tint = Muted.copy(alpha = 0.7f),
+                iconSize = 16.dp,
+                modifier = Modifier.size(34.dp)
+            )
+        } else {
+            Spacer(Modifier.width(34.dp))
+        }
+    }
+}
+
+@Composable
+private fun TrackThumbnail(track: LocalTrack, isCurrent: Boolean, accent: Color, size: Dp = 44.dp) {
+    val context = LocalContext.current
+    var bytes by remember(track.id, track.uri) { mutableStateOf<ByteArray?>(null) }
+    LaunchedEffect(track.id, track.uri) {
+        bytes = withContext(Dispatchers.IO) { ArtworkLoader.load(context, Uri.parse(track.uri)) }
+    }
+    val bitmap = remember(bytes) {
+        bytes?.let { data -> runCatching { android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size)?.asImageBitmap() }.getOrNull() }
+    }
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        Modifier
+            .size(size)
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(Color(0xFF1F1836), Color(0xFF0C1A28))))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), shape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bitmap != null) {
+            Image(bitmap = bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } else {
+            Icon(Icons.Filled.LibraryMusic, contentDescription = null, tint = Color.White.copy(alpha = 0.48f), modifier = Modifier.size(size * 0.42f))
+        }
+        if (isCurrent) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(2.dp)
+                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 3.dp, vertical = 2.dp)
+            ) {
+                MiniEqualizer(color = accent)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniEqualizer(color: Color) {
+    val transition = rememberInfiniteTransition(label = "mini-eq")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(durationMillis = 700, easing = LinearEasing), repeatMode = RepeatMode.Reverse),
+        label = "mini-eq-phase"
+    )
+    Canvas(Modifier.size(width = 12.dp, height = 9.dp)) {
+        val barWidth = size.width / 5f
+        for (i in 0 until 3) {
+            val factor = 0.35f + 0.65f * abs(sin((phase + i * 0.28f) * 3.14159f))
+            val barHeight = (size.height * factor).coerceAtLeast(1f)
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(i * barWidth * 2f, size.height - barHeight),
+                size = Size(barWidth, barHeight),
+                cornerRadius = CornerRadius(barWidth / 2f)
+            )
         }
     }
 }
@@ -3755,6 +4272,7 @@ private fun StationPickerDialog(stations: List<Station>, onDismiss: () -> Unit, 
 }
 
 internal fun readTrackMetadata(context: Context, uri: Uri): LocalTrack {
+    persistReadPermission(context, uri)
     val displayName = runCatching {
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) cursor.getString(0) else null
@@ -3774,6 +4292,8 @@ internal fun readTrackMetadata(context: Context, uri: Uri): LocalTrack {
         runCatching { retriever.release() }
     }
     val flacInfo = readFlacStreamInfo(context, uri)
+    val reportedType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        ?.takeIf { it.startsWith("audio/", ignoreCase = true) }
     val track = LocalTrack(
         uri = uri.toString(),
         title = title,
@@ -3781,22 +4301,13 @@ internal fun readTrackMetadata(context: Context, uri: Uri): LocalTrack {
         album = album,
         sampleRateHz = flacInfo?.sampleRateHz,
         bitsPerSample = flacInfo?.bitsPerSample,
+        mimeType = reportedType,
         fileName = displayName
     )
     return repairTrackTags(track, koreanTagRepairEnabled(context))
 }
 
-private fun readArtwork(context: Context, uri: Uri): ByteArray? {
-    val retriever = MediaMetadataRetriever()
-    return try {
-        retriever.setDataSource(context, uri)
-        retriever.embeddedPicture
-    } catch (_: Exception) {
-        null
-    } finally {
-        runCatching { retriever.release() }
-    }
-}
+private fun readArtwork(context: Context, uri: Uri): ByteArray? = ArtworkLoader.load(context, uri)
 
 
 @Composable

@@ -33,7 +33,7 @@
     --emerald: #37e2c8;
     --blue: #4aa8ff;
     --radius: 22px;
-    --max: 940px;
+    --max: 980px;
   }
 
   * { box-sizing: border-box; }
@@ -53,18 +53,11 @@
     word-break: keep-all;
   }
 
-  /* ── 배경 이미지: 생성한 우주·바다 톤 비주얼 + 가독성 오버레이 ── */
-  .bg {
-    position: fixed;
-    inset: 0;
-    z-index: -4;
-    overflow: hidden;
-    pointer-events: none;
-  }
+  /* ── 배경 이미지: 우주·바다 톤 비주얼 + 가독성 오버레이 ── */
+  .bg { position: fixed; inset: 0; z-index: -4; overflow: hidden; pointer-events: none; }
 
   .bg img {
-    width: 100%;
-    height: 100%;
+    width: 100%; height: 100%;
     object-fit: cover;
     object-position: 50% 42%;
     opacity: 0.66;
@@ -75,15 +68,14 @@
     content: "";
     position: absolute;
     inset: 0;
-    background:
-      linear-gradient(180deg,
-        rgba(8, 6, 15, 0.42) 0%,
-        rgba(8, 6, 15, 0.70) 30%,
-        rgba(8, 6, 15, 0.88) 62%,
-        rgba(8, 6, 15, 0.96) 100%);
+    background: linear-gradient(180deg,
+      rgba(8, 6, 15, 0.42) 0%,
+      rgba(8, 6, 15, 0.70) 30%,
+      rgba(8, 6, 15, 0.88) 62%,
+      rgba(8, 6, 15, 0.96) 100%);
   }
 
-  /* ── 배경: 아이콘과 같은 우주빛 오로라 ───────────────────── */
+  /* ── 오로라 광원 ─────────────────────────────────────── */
   .aurora {
     position: fixed;
     inset: 0;
@@ -97,7 +89,6 @@
       var(--bg);
   }
 
-  /* 아주 옅은 별가루 */
   .grain {
     position: fixed;
     inset: 0;
@@ -113,12 +104,7 @@
     -webkit-mask-image: radial-gradient(ellipse 90% 80% at 50% 30%, #000 35%, transparent 100%);
   }
 
-  .wrap {
-    width: 100%;
-    max-width: var(--max);
-    margin: 0 auto;
-    padding: 0 22px;
-  }
+  .wrap { width: 100%; max-width: var(--max); margin: 0 auto; padding: 0 22px; }
 
   /* ── 상단 바 ─────────────────────────────────────────── */
   .topbar {
@@ -139,8 +125,7 @@
   }
 
   .brand img {
-    width: 30px;
-    height: 30px;
+    width: 30px; height: 30px;
     border-radius: 9px;
     display: block;
     box-shadow: 0 0 0 1px rgba(255,255,255,0.14);
@@ -161,8 +146,7 @@
   }
 
   .dot {
-    width: 6px;
-    height: 6px;
+    width: 6px; height: 6px;
     border-radius: 50%;
     background: var(--emerald);
     box-shadow: 0 0 8px var(--emerald);
@@ -170,17 +154,9 @@
   }
 
   /* ── 히어로 ──────────────────────────────────────────── */
-  .hero {
-    text-align: center;
-    padding: 62px 0 10px;
-  }
+  .hero { text-align: center; padding: 56px 0 6px; }
 
-  .icon-stage {
-    position: relative;
-    width: 168px;
-    height: 168px;
-    margin: 0 auto 30px;
-  }
+  .icon-stage { position: relative; width: 150px; height: 150px; margin: 0 auto 26px; }
 
   .icon-stage::before {
     content: "";
@@ -196,9 +172,8 @@
 
   .icon-stage img {
     position: relative;
-    width: 100%;
-    height: 100%;
-    border-radius: 38px;
+    width: 100%; height: 100%;
+    border-radius: 34px;
     display: block;
     box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255,255,255,0.16);
   }
@@ -210,7 +185,7 @@
 
   h1 {
     margin: 0;
-    font-size: clamp(40px, 9vw, 64px);
+    font-size: clamp(40px, 9vw, 62px);
     line-height: 1.08;
     letter-spacing: -0.045em;
     font-weight: 800;
@@ -231,7 +206,7 @@
   }
 
   .tagline {
-    margin: 22px auto 0;
+    margin: 20px auto 0;
     max-width: 26ch;
     font-size: clamp(17px, 3.8vw, 20px);
     font-weight: 600;
@@ -250,7 +225,7 @@
     flex-wrap: wrap;
     justify-content: center;
     gap: 10px;
-    margin-top: 30px;
+    margin-top: 28px;
   }
 
   .btn {
@@ -281,15 +256,7 @@
 
   .btn.ghost:hover { background: rgba(255,255,255,0.08); }
 
-  .btn.soon {
-    color: #cfc9e4;
-    background: rgba(255,255,255,0.035);
-    border: 1px dashed rgba(255,255,255,0.20);
-    box-shadow: none;
-    cursor: default;
-  }
-
-  .btn.soon:hover { transform: none; }
+  .btn small { font-size: 11px; font-weight: 600; opacity: .65; }
 
   /* ── 섹션 공통 ───────────────────────────────────────── */
   section { padding: 54px 0 0; }
@@ -310,10 +277,7 @@
     color: #e9e4ff;
   }
 
-  .section-head .hint {
-    font-size: 12px;
-    color: var(--muted);
-  }
+  .section-head .hint { font-size: 12px; color: var(--muted); }
 
   /* ── 글래스 카드 ─────────────────────────────────────── */
   .card {
@@ -322,9 +286,9 @@
     border-radius: var(--radius);
     background: linear-gradient(160deg, rgba(255,255,255,0.075), rgba(255,255,255,0.025));
     border: 1px solid var(--line);
-    backdrop-filter: blur(16px) saturate(120%);
-    -webkit-backdrop-filter: blur(16px) saturate(120%);
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    backdrop-filter: blur(18px) saturate(130%);
+    -webkit-backdrop-filter: blur(18px) saturate(130%);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255,255,255,0.16);
     overflow: hidden;
   }
 
@@ -336,30 +300,13 @@
     background: linear-gradient(90deg, transparent, rgba(255,255,255,0.45), transparent);
   }
 
-  .card h3 {
-    margin: 0 0 6px;
-    font-size: 17px;
-    font-weight: 700;
-    letter-spacing: -0.02em;
-  }
-
-  .card p {
-    margin: 0;
-    font-size: 14px;
-    color: #c8c2de;
-  }
-
+  .card h3 { margin: 0 0 6px; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
+  .card p { margin: 0; font-size: 14px; color: #c8c2de; }
   .card p + p { margin-top: 10px; }
 
   .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 
-  .meta-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 14px;
-  }
+  .meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
 
   .ver {
     display: inline-flex;
@@ -373,11 +320,7 @@
     background: linear-gradient(120deg, #ffc7dd, #d8c4ff 55%, #b8fff0);
   }
 
-  .date {
-    font-size: 12px;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-  }
+  .date { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
   .status-line {
     display: flex;
@@ -391,12 +334,7 @@
   }
 
   /* ── 소개 문단 ───────────────────────────────────────── */
-  .about {
-    font-size: 15px;
-    line-height: 1.85;
-    color: #d5cfe8;
-  }
-
+  .about { font-size: 15px; line-height: 1.85; color: #d5cfe8; }
   .about strong { color: #fff; font-weight: 700; }
 
   .about .accent {
@@ -407,14 +345,521 @@
     font-weight: 700;
   }
 
-  /* ── 특징 3종 ────────────────────────────────────────── */
-  .features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  /* ══════════════════════════════════════════════════════
+     쇼케이스 — 스마트폰 4대 목업
+     ══════════════════════════════════════════════════════ */
+  .showcase-band {
+    position: relative;
+    margin-top: 46px;
+    padding: 28px 0 10px;
+    border-radius: 30px;
+    background:
+      radial-gradient(80% 90% at 50% 0%, rgba(255,255,255,0.055), transparent 70%),
+      linear-gradient(180deg, rgba(10,8,20,0.55), rgba(8,6,15,0.25));
+    border: 1px solid rgba(255,255,255,0.08);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    overflow: hidden;
+  }
 
+  /* 무대 조명 */
+  .showcase-band::before {
+    content: "";
+    position: absolute;
+    inset: -40% -10% auto -10%;
+    height: 70%;
+    background:
+      radial-gradient(45% 60% at 20% 40%, rgba(255,95,162,0.30), transparent 70%),
+      radial-gradient(45% 60% at 55% 30%, rgba(160,107,255,0.28), transparent 70%),
+      radial-gradient(45% 60% at 88% 45%, rgba(55,226,200,0.24), transparent 70%);
+    filter: blur(24px);
+    pointer-events: none;
+  }
+
+  .phones {
+    position: relative;
+    display: flex;
+    gap: 20px;
+    justify-content: center;
+    padding: 10px 18px 6px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .phones::-webkit-scrollbar { display: none; }
+
+  .pwrap { flex: 0 0 auto; width: 196px; scroll-snap-align: center; text-align: center; }
+
+  .phone {
+    position: relative;
+    width: 196px;
+    height: 400px;
+    padding: 7px;
+    border-radius: 30px;
+    background: linear-gradient(155deg, rgba(255,255,255,0.26), rgba(255,255,255,0.04) 38%, rgba(255,255,255,0.12));
+    box-shadow:
+      0 34px 60px rgba(0,0,0,0.60),
+      0 0 0 1px rgba(255,255,255,0.13),
+      inset 0 1px 0 rgba(255,255,255,0.42);
+    transition: transform .35s ease, box-shadow .35s ease;
+  }
+
+  .pwrap:hover .phone {
+    transform: translateY(-6px);
+    box-shadow:
+      0 44px 74px rgba(0,0,0,0.66),
+      0 0 0 1px rgba(255,255,255,0.20),
+      inset 0 1px 0 rgba(255,255,255,0.5);
+  }
+
+  /* 유리 테두리 하이라이트 */
+  .phone::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 30px;
+    pointer-events: none;
+    background: linear-gradient(150deg,
+      rgba(255,255,255,0.55) 0%,
+      rgba(255,255,255,0) 26%,
+      rgba(255,255,255,0) 72%,
+      rgba(255,255,255,0.28) 100%);
+    opacity: 0.45;
+    mix-blend-mode: screen;
+  }
+
+  /* 노치 */
+  .notch {
+    position: absolute;
+    top: 11px; left: 50%;
+    transform: translateX(-50%);
+    width: 54px; height: 12px;
+    border-radius: 999px;
+    background: #050409;
+    z-index: 4;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06);
+  }
+
+  .screen {
+    position: relative;
+    width: 100%; height: 100%;
+    border-radius: 24px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    font-size: 9px;
+    line-height: 1.45;
+    color: #f2eeff;
+    background: var(--s-bg);
+  }
+
+  .s-player { --a: #ff5fa2; --b: #a06bff; --s-bg: radial-gradient(120% 70% at 20% 0%, #3a1240 0%, #170a24 55%, #0a0712 100%); }
+  .s-radio  { --a: #37e2c8; --b: #2f8bff; --s-bg: radial-gradient(120% 70% at 80% 0%, #0d3340 0%, #0a1a2a 55%, #070a12 100%); }
+  .s-cast   { --a: #7aa4ff; --b: #b98cff; --s-bg: radial-gradient(120% 70% at 50% 0%, #221a4d 0%, #131029 55%, #08060f 100%); }
+  .s-src    { --a: #37e2c8; --b: #ff8ac0; --s-bg: radial-gradient(120% 70% at 15% 100%, #12343a 0%, #101a26 55%, #080910 100%); }
+
+  /* 화면 유리 광택 */
+  .screen::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(160deg, rgba(255,255,255,0.10) 0%, rgba(255,255,255,0) 34%);
+  }
+
+  /* 상태바 */
+  .sbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 12px 4px;
+    font-size: 7.5px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: rgba(255,255,255,0.62);
+  }
+
+  .sbar i {
+    display: inline-block;
+    width: 3px; height: 6px;
+    margin-left: 2px;
+    border-radius: 1px;
+    background: rgba(255,255,255,0.55);
+  }
+  .sbar i:nth-child(2) { height: 8px; }
+  .sbar i:nth-child(3) { height: 10px; }
+
+  /* 화면 헤더 */
+  .sh {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 12px 8px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+
+  .sh .sh-i { color: rgba(255,255,255,0.45); font-size: 11px; letter-spacing: 1px; }
+
+  .live {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    font-size: 6.5px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    color: #06231d;
+    background: linear-gradient(120deg, #b8fff0, #7fe9cd);
+  }
+
+  .live::before { content: ""; width: 3px; height: 3px; border-radius: 50%; background: #06231d; }
+
+  /* 공통 글래스 조각 */
+  .g {
+    background: rgba(255,255,255,0.065);
+    border: 1px solid rgba(255,255,255,0.105);
+    border-radius: 11px;
+    backdrop-filter: blur(9px);
+    -webkit-backdrop-filter: blur(9px);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.16);
+  }
+
+  /* ① 플레이어 */
+  .art {
+    position: relative;
+    margin: 2px 12px 10px;
+    height: 132px;
+    border-radius: 14px;
+    overflow: hidden;
+    background:
+      radial-gradient(70% 90% at 25% 15%, rgba(255,150,200,0.85), transparent 60%),
+      radial-gradient(70% 90% at 85% 80%, rgba(110,90,255,0.85), transparent 65%),
+      linear-gradient(150deg, #3a1030, #170a26);
+    border: 1px solid rgba(255,255,255,0.16);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.35), 0 8px 22px rgba(0,0,0,0.45);
+  }
+
+  .art::before {
+    content: "";
+    position: absolute;
+    width: 120px; height: 120px;
+    right: -30px; top: -34px;
+    border-radius: 50%;
+    background: conic-gradient(from 40deg, rgba(255,255,255,0.45), rgba(255,255,255,0.02) 60%);
+    filter: blur(6px);
+    opacity: 0.5;
+  }
+
+  .art-bars {
+    position: absolute;
+    inset: auto 0 24px 0;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 3.5px;
+    height: 52px;
+  }
+
+  .art-bars i {
+    width: 3.5px;
+    border-radius: 99px;
+    background: linear-gradient(180deg, #ffffff, rgba(255,255,255,0.35));
+    box-shadow: 0 0 8px rgba(255,255,255,0.55);
+    opacity: 0.92;
+  }
+
+  .art-bars i:nth-child(1) { height: 14px; }
+  .art-bars i:nth-child(2) { height: 26px; }
+  .art-bars i:nth-child(3) { height: 40px; }
+  .art-bars i:nth-child(4) { height: 52px; }
+  .art-bars i:nth-child(5) { height: 34px; }
+  .art-bars i:nth-child(6) { height: 46px; }
+  .art-bars i:nth-child(7) { height: 22px; }
+  .art-bars i:nth-child(8) { height: 30px; }
+  .art-bars i:nth-child(9) { height: 12px; }
+
+  .art-tag {
+    position: absolute;
+    left: 8px; bottom: 7px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    font-size: 6.5px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    color: #0c0715;
+    background: rgba(255,255,255,0.9);
+  }
+
+  .track { padding: 0 12px; }
+  .track b { display: block; font-size: 10.5px; font-weight: 700; letter-spacing: -0.02em; }
+  .track span { display: block; font-size: 7.5px; color: rgba(255,255,255,0.55); margin-top: 1px; }
+
+  .prog {
+    position: relative;
+    height: 3px;
+    margin: 10px 12px 0;
+    border-radius: 99px;
+    background: rgba(255,255,255,0.16);
+    overflow: hidden;
+  }
+
+  .prog span {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 36%;
+    border-radius: 99px;
+    background: linear-gradient(90deg, #ffd3e4, #c7fff3);
+    box-shadow: 0 0 10px rgba(255,255,255,0.6);
+  }
+
+  .times {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 12px 0;
+    font-size: 6.5px;
+    color: rgba(255,255,255,0.5);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ctrl {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px 0;
+  }
+
+  .ctrl span { color: rgba(255,255,255,0.62); }
+  .ctrl svg { width: 13px; height: 13px; display: block; }
+
+  .ctrl .play {
+    width: 30px; height: 30px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: #12071f;
+    background: linear-gradient(140deg, #ffffff, #ffe3f0 50%, #c8fff2);
+    box-shadow: 0 6px 18px rgba(255,120,190,0.45), inset 0 1px 0 #fff;
+  }
+
+  .ctrl .play svg { width: 11px; height: 11px; }
+
+  .bottom-bar {
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 10px 12px 12px;
+    padding: 7px 9px;
+    font-size: 7.5px;
+    color: rgba(255,255,255,0.75);
+  }
+
+  .bottom-bar b { font-size: 7.5px; font-weight: 700; display: block; }
+  .bottom-bar em { font-style: normal; font-size: 6.5px; color: rgba(255,255,255,0.5); }
+
+  /* ② 라디오 */
+  .tuner { margin: 4px 12px 10px; padding: 12px 12px 11px; }
+  .freq {
+    font-size: 27px;
+    font-weight: 800;
+    letter-spacing: -0.05em;
+    line-height: 1;
+    background: linear-gradient(110deg, #ffffff, #b9fff2);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    font-variant-numeric: tabular-nums;
+  }
+  .freq span { font-size: 8px; font-weight: 700; letter-spacing: 0.08em; color: rgba(255,255,255,0.45); margin-left: 3px; }
+
+  .scale {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    height: 20px;
+    margin: 9px 0 8px;
+  }
+  .scale i { width: 1px; height: 7px; background: rgba(255,255,255,0.22); }
+  .scale i:nth-child(3n) { height: 13px; background: rgba(255,255,255,0.4); }
+
+  .needle {
+    position: absolute;
+    left: 34%; bottom: -1px;
+    width: 2px; height: 20px;
+    border-radius: 99px;
+    background: linear-gradient(180deg, #b9fff2, #37e2c8);
+    box-shadow: 0 0 10px rgba(55,226,200,0.9);
+  }
+
+  .tuner-sub { font-size: 7px; color: rgba(255,255,255,0.55); letter-spacing: -0.01em; }
+
+  .rows { display: grid; gap: 6px; padding: 0 12px; }
+  .row { display: flex; align-items: center; gap: 7px; padding: 7px 8px; font-size: 7.5px; }
+  .row b { font-size: 8px; font-weight: 700; letter-spacing: -0.02em; }
+  .row em { margin-left: auto; font-style: normal; font-size: 6.5px; color: rgba(255,255,255,0.42); }
+
+  .sq {
+    width: 15px; height: 15px;
+    border-radius: 5px;
+    flex: none;
+    background: linear-gradient(140deg, var(--a), var(--b));
+    opacity: 0.85;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.4);
+  }
+
+  .eq { display: flex; align-items: flex-end; gap: 2px; height: 9px; }
+  .eq i { width: 2px; border-radius: 99px; background: var(--a); opacity: .9; }
+  .eq i:nth-child(1) { height: 4px; }
+  .eq i:nth-child(2) { height: 9px; }
+  .eq i:nth-child(3) { height: 6px; }
+
+  /* ③ 캐스트 */
+  .cast-hero {
+    position: relative;
+    margin: 4px 12px 10px;
+    padding: 12px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    border-radius: 13px;
+    background:
+      radial-gradient(80% 120% at 15% 0%, rgba(122,164,255,0.28), transparent 65%),
+      rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.18);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.28), 0 10px 24px rgba(0,0,0,0.4);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+
+  .tv {
+    width: 42px; height: 32px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    color: #dfe8ff;
+    background: linear-gradient(150deg, rgba(255,255,255,0.18), rgba(255,255,255,0.05));
+    border: 1px solid rgba(255,255,255,0.22);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.35);
+    position: relative;
+  }
+  .tv svg { width: 16px; height: 16px; }
+
+  .tv::after {
+    content: "";
+    position: absolute;
+    inset: -7px;
+    border-radius: 50%;
+    border: 1px solid rgba(122,164,255,0.35);
+    border-right-color: transparent;
+    border-bottom-color: transparent;
+    transform: rotate(-35deg);
+  }
+
+  .cast-meta b { display: block; font-size: 9px; font-weight: 700; }
+  .cast-meta span { display: block; font-size: 6.8px; color: rgba(160,255,235,0.85); margin-top: 2px; }
+
+  /* ④ 소스 탐색 */
+  .tabs {
+    display: flex;
+    gap: 4px;
+    margin: 2px 12px 8px;
+    padding: 3px;
+    border-radius: 9px;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.08);
+  }
+  .tabs span {
+    flex: 1;
+    text-align: center;
+    padding: 4px 0;
+    font-size: 7px;
+    font-weight: 700;
+    color: rgba(255,255,255,0.55);
+    border-radius: 7px;
+  }
+  .tabs .on {
+    color: #13081d;
+    background: linear-gradient(120deg, #c9fff4, #e9dcff);
+    box-shadow: 0 3px 10px rgba(55,226,200,0.25);
+  }
+
+  .path {
+    margin: 0 12px 7px;
+    font-size: 6.8px;
+    letter-spacing: 0.01em;
+    color: rgba(255,255,255,0.45);
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+
+  .tg-card {
+    margin: auto 12px 12px;
+    padding: 9px 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 7.5px;
+    border-radius: 11px;
+    background:
+      linear-gradient(120deg, rgba(55,226,200,0.16), rgba(255,138,192,0.14));
+    border: 1px solid rgba(255,255,255,0.16);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.24);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  .tg-card b { display: block; font-size: 7.8px; }
+  .tg-card small { font-size: 6.5px; color: rgba(255,255,255,0.55); }
+
+  .tg-card .go {
+    margin-left: auto;
+    padding: 3px 7px;
+    border-radius: 99px;
+    font-size: 6.5px;
+    font-weight: 800;
+    color: #06231d;
+    background: linear-gradient(120deg, #b8fff0, #9fe9d4);
+  }
+
+  .cap {
+    margin: 12px 0 0;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #cfc8e6;
+    letter-spacing: -0.01em;
+  }
+  .cap em { display: block; font-style: normal; font-size: 10.5px; font-weight: 400; color: #8f89a8; margin-top: 2px; }
+
+  /* 쇼케이스 하단 브랜드 */
+  .brandmark {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    padding: 22px 0 26px;
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.26em;
+    color: rgba(255,255,255,0.92);
+    text-shadow: 0 0 22px rgba(255,255,255,0.28);
+  }
+  .brandmark img { width: 22px; height: 22px; border-radius: 7px; }
+
+  /* ── 모바일 안내 문구 ────────────────────────────────── */
+  .swipe-hint { display: none; }
+
+  /* ── 특징 6종 ────────────────────────────────────────── */
+  .features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
   .feature { padding: 24px 22px; }
 
   .feature .ico {
-    width: 38px;
-    height: 38px;
+    width: 38px; height: 38px;
     margin-bottom: 14px;
     border-radius: 12px;
     display: grid;
@@ -422,46 +867,54 @@
     background: rgba(255,255,255,0.07);
     border: 1px solid rgba(255,255,255,0.1);
     color: #e3dbff;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.16);
   }
 
   .feature .ico svg { width: 19px; height: 19px; display: block; }
-
   .feature h3 { font-size: 15px; margin-bottom: 8px; }
-
   .feature p { font-size: 13.5px; line-height: 1.75; }
 
-  /* ── 타임라인 (업데이트 히스토리) ─────────────────────── */
-  .timeline {
-    list-style: none;
-    margin: 0;
-    padding: 6px 0 0 0;
-    position: relative;
+  /* ── 업데이트 노트 ───────────────────────────────────── */
+  .note-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+
+  .note { display: grid; grid-template-columns: auto 1fr; gap: 13px; align-items: start; }
+
+  .note-mark {
+    min-width: 32px;
+    height: 26px;
+    padding: 0 6px;
+    border-radius: 9px;
+    display: grid;
+    place-items: center;
+    font-size: 10.5px;
+    font-weight: 800;
+    color: #08121a;
+    background: linear-gradient(140deg, #b8fff0, #8fd8ff);
+    box-shadow: 0 0 18px rgba(55, 226, 200, 0.3);
   }
+
+  .note b { display: block; font-size: 14px; font-weight: 700; }
+  .note span { font-size: 13px; color: var(--muted); }
+
+  /* ── 타임라인 ────────────────────────────────────────── */
+  .timeline { list-style: none; margin: 0; padding: 6px 0 0; position: relative; }
 
   .timeline::before {
     content: "";
     position: absolute;
-    left: 7px;
-    top: 14px;
-    bottom: 10px;
+    left: 7px; top: 14px; bottom: 10px;
     width: 1px;
     background: linear-gradient(180deg, rgba(55,226,200,0.55), rgba(160,107,255,0.35), rgba(255,255,255,0.06));
   }
 
-  .tl-item {
-    position: relative;
-    padding: 0 0 22px 30px;
-  }
-
+  .tl-item { position: relative; padding: 0 0 22px 30px; }
   .tl-item:last-child { padding-bottom: 0; }
 
   .tl-item::before {
     content: "";
     position: absolute;
-    left: 0;
-    top: 9px;
-    width: 15px;
-    height: 15px;
+    left: 0; top: 9px;
+    width: 15px; height: 15px;
     border-radius: 50%;
     background: #0b0817;
     border: 2px solid rgba(255,255,255,0.22);
@@ -473,34 +926,16 @@
     box-shadow: 0 0 12px rgba(55,226,200,0.5);
   }
 
-  .tl-item.next::before {
-    border-color: rgba(160, 107, 255, 0.6);
-    background: #0b0817;
-  }
+  .tl-item.next::before { border-color: rgba(160, 107, 255, 0.6); background: #0b0817; }
 
-  .tl-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 3px;
-  }
-
+  .tl-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 3px; }
   .tl-head b { font-size: 14.5px; font-weight: 700; }
 
-  .badge {
-    padding: 2px 9px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.01em;
-  }
-
+  .badge { padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; }
   .badge.done { color: #06231d; background: linear-gradient(120deg, #b8fff0, #8ff0d9); }
   .badge.next { color: #cfc7e8; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); }
 
   .tl-item p { margin: 0; font-size: 13.5px; color: #b6afcc; line-height: 1.7; }
-
   .tl-when { font-size: 12px; color: #8f89a8; font-variant-numeric: tabular-nums; }
 
   /* ── 다운로드 구역 ───────────────────────────────────── */
@@ -527,9 +962,16 @@
     transform: translateY(-2px);
   }
 
+  .dl.featured {
+    background:
+      radial-gradient(90% 120% at 12% 0%, rgba(255,95,162,0.18), transparent 62%),
+      linear-gradient(160deg, rgba(255,255,255,0.11), rgba(255,255,255,0.035));
+    border-color: rgba(255,255,255,0.24);
+    box-shadow: 0 18px 40px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.24);
+  }
+
   .dl .ico {
-    width: 34px;
-    height: 34px;
+    width: 34px; height: 34px;
     border-radius: 10px;
     display: grid;
     place-items: center;
@@ -539,7 +981,6 @@
   }
 
   .dl .ico svg { width: 17px; height: 17px; display: block; }
-
   .dl strong { font-size: 14px; font-weight: 700; }
   .dl small { font-size: 12px; color: var(--muted); line-height: 1.6; }
 
@@ -550,15 +991,20 @@
     border-radius: 999px;
     font-size: 11px;
     font-weight: 700;
-    letter-spacing: 0.02em;
     color: #cfc7e8;
     background: rgba(255,255,255,0.06);
     border: 1px solid rgba(255,255,255,0.12);
   }
 
+  .tag.live-tag {
+    color: #06231d;
+    background: linear-gradient(120deg, #b8fff0, #9fe9d4);
+    border-color: transparent;
+  }
+
   /* ── 푸터 ────────────────────────────────────────────── */
   footer {
-    margin-top: 60px;
+    margin-top: 58px;
     padding: 26px 0 44px;
     border-top: 1px solid rgba(255,255,255,0.07);
     display: flex;
@@ -573,25 +1019,44 @@
   footer a { color: #c6bedf; text-decoration: none; border-bottom: 1px solid rgba(198,190,223,0.3); }
   footer a:hover { color: #fff; }
 
+  /* ── 반응형 ──────────────────────────────────────────── */
+  @media (max-width: 900px) {
+    .features { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .phones { justify-content: flex-start; }
+  }
+
   @media (max-width: 780px) {
-    .features { grid-template-columns: 1fr; }
     .grid { grid-template-columns: 1fr; }
     .dl-grid { grid-template-columns: 1fr; }
   }
 
   @media (max-width: 720px) {
-    .hero { padding-top: 44px; }
-    .icon-stage { width: 132px; height: 132px; margin-bottom: 26px; }
-    .icon-stage img { border-radius: 30px; }
+    .hero { padding-top: 40px; }
+    .icon-stage { width: 122px; height: 122px; margin-bottom: 24px; }
+    .icon-stage img { border-radius: 28px; }
     .card { padding: 22px 20px; }
     section { padding-top: 42px; }
     .section-head { flex-direction: column; gap: 4px; align-items: flex-start; }
+
+    .showcase-band { margin-top: 34px; border-radius: 24px; padding: 20px 0 6px; }
+    .phones { gap: 14px; padding: 6px 16px 4px; }
+    .pwrap { width: 178px; }
+    .phone { width: 178px; height: 366px; padding: 6px; border-radius: 27px; }
+    .screen { border-radius: 22px; }
+    .swipe-hint {
+      display: block;
+      margin: 0 20px 16px;
+      font-size: 11px;
+      color: #8f89a8;
+      text-align: center;
+    }
+    .features { grid-template-columns: 1fr; }
   }
 
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
     .icon-stage::before { animation: none; }
-    .btn, a.card-link { transition: none; }
+    .btn, a.card-link, .phone { transition: none; }
   }
 </style>
 </head>
@@ -608,16 +1073,16 @@
       <img src="assets/icon-64.png" alt="" width="30" height="30">
       <span>디따울림</span>
     </div>
-    <span class="pill"><span class="dot"></span>v0.1 · 페이지 오픈</span>
+    <span class="pill"><span class="dot"></span>v1.0 · APK 배포</span>
   </header>
 
   <main>
     <!-- =========================================================
-         HERO — 아이콘, 이름, 한 줄 소개
+         HERO — 아이콘, 이름, 한 줄 소개, 다운로드
          ========================================================= -->
     <div class="hero">
       <div class="icon-stage">
-        <img src="assets/icon-512.png" width="168" height="168"
+        <img src="assets/icon-512.png" width="150" height="150"
              alt="디따울림 앱 아이콘 — 보랏빛 밤하늘과 에메랄드빛 바다가 겹친 배경 위, 반투명 유리 질감의 D와 맑은 음파">
       </div>
 
@@ -633,10 +1098,192 @@
       </p>
 
       <div class="hero-actions">
-        <a class="btn soon" href="#downloads" aria-disabled="true">다운로드 준비 중</a>
-        <a class="btn ghost" href="#history">업데이트 보기</a>
+        <!-- APK: GitHub Release v1.0 직접 다운로드 -->
+        <a class="btn" href="https://github.com/salong24cat/ditta-ullim/releases/download/v1.0/Ditta-Ullim-v1.0.apk" download>
+          APK 내려받기 <small>v1.0 · 43.6MB</small>
+        </a>
+        <a class="btn ghost" href="#showcase">화면 미리보기</a>
       </div>
     </div>
+
+    <!-- ═════════════════════════════════════════════════════
+         SHOWCASE — 스마트폰 4대 목업
+         ① 플레이어 ② 인터넷 라디오 ③ Chromecast ④ FTP · 텔레그램
+         ═════════════════════════════════════════════════════ -->
+    <section id="showcase" aria-labelledby="showcase-h">
+      <div class="section-head">
+        <h2 id="showcase-h">앱 미리보기</h2>
+        <span class="hint">네 화면, 하나의 플레이어</span>
+      </div>
+
+      <div class="showcase-band">
+        <div class="phones">
+
+          <!-- ① 로컬 MP3 / FLAC 재생 -->
+          <div class="pwrap">
+            <div class="phone">
+              <span class="notch" aria-hidden="true"></span>
+              <div class="screen s-player">
+                <div class="sbar"><span>21:04</span><span><i></i><i></i><i></i></span></div>
+                <div class="sh"><span>지금 재생</span><span class="sh-i">•••</span></div>
+
+                <div class="art">
+                  <div class="art-bars" aria-hidden="true">
+                    <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                  </div>
+                  <span class="art-tag">FLAC · 24bit</span>
+                </div>
+
+                <div class="track">
+                  <b>한강, 새벽 네 시</b>
+                  <span>밤의 산책 · 03</span>
+                </div>
+
+                <div class="prog"><span></span></div>
+                <div class="times"><span>01:24</span><span>04:02</span></div>
+
+                <div class="ctrl">
+                  <span aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h4l3 5-3 5H4l3-5z"></path><path d="M14 7h4l3 5-3 5h-4l3-5z"></path></svg>
+                  </span>
+                  <span aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5v14L18 12z"></path><rect x="4" y="5" width="2" height="14" rx="1"></rect></svg>
+                  </span>
+                  <span class="play" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5 19 12 8 18.5z"></path></svg>
+                  </span>
+                  <span aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M17 5v14L6 12z"></path><rect x="18" y="5" width="2" height="14" rx="1"></rect></svg>
+                  </span>
+                  <span aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h11l-3-3M20 15H9l3 3"></path></svg>
+                  </span>
+                </div>
+
+                <div class="bottom-bar g">
+                  <span><b>로컬 라이브러리</b><em>1,248곡 · FLAC 312</em></span>
+                  <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
+                </div>
+              </div>
+            </div>
+            <p class="cap">로컬 재생<em>MP3 · FLAC 원음 그대로</em></p>
+          </div>
+
+          <!-- ② 인터넷 라디오 -->
+          <div class="pwrap">
+            <div class="phone">
+              <span class="notch" aria-hidden="true"></span>
+              <div class="screen s-radio">
+                <div class="sbar"><span>07:12</span><span><i></i><i></i><i></i></span></div>
+                <div class="sh"><span>인터넷 라디오</span><span class="live">LIVE</span></div>
+
+                <div class="tuner g">
+                  <div class="freq">88.1<span>MHz</span></div>
+                  <div class="scale" aria-hidden="true">
+                    <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                    <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                    <i></i><i></i><i></i><i></i>
+                    <span class="needle"></span>
+                  </div>
+                  <div class="tuner-sub">KBS Classic FM · 아침의 선율</div>
+                </div>
+
+                <div class="rows">
+                  <div class="row g"><span class="sq"></span><b>Jazz24</b><em>재즈</em></div>
+                  <div class="row g"><span class="sq"></span><b>밤의 클래식</b><em>클래식</em></div>
+                  <div class="row g"><span class="sq"></span><b>Lo-fi 새벽</b><em>앰비언트</em></div>
+                </div>
+
+                <div class="bottom-bar g">
+                  <span><b>지금 방송 중</b><em>KBS Classic FM</em></span>
+                  <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
+                </div>
+              </div>
+            </div>
+            <p class="cap">인터넷 라디오<em>주소를 넣으면 내 채널</em></p>
+          </div>
+
+          <!-- ③ Chromecast 출력 -->
+          <div class="pwrap">
+            <div class="phone">
+              <span class="notch" aria-hidden="true"></span>
+              <div class="screen s-cast">
+                <div class="sbar"><span>20:38</span><span><i></i><i></i><i></i></span></div>
+                <div class="sh"><span>재생 기기</span><span class="sh-i">⌕</span></div>
+
+                <div class="cast-hero">
+                  <span class="tv" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                         stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="3" y="5" width="18" height="12" rx="2"></rect>
+                      <path d="M8 21h8M12 17v4M6.5 10.5a6 6 0 0 1 11 0"></path>
+                    </svg>
+                  </span>
+                  <div class="cast-meta">
+                    <b>거실 TV</b>
+                    <span>연결됨 · 재생 중</span>
+                  </div>
+                </div>
+
+                <div class="rows">
+                  <div class="row g"><span class="sq"></span><b>침실 홈 미니</b><em>연결</em></div>
+                  <div class="row g"><span class="sq"></span><b>주방 스피커</b><em>연결</em></div>
+                </div>
+
+                <div class="bottom-bar g">
+                  <span><b>한강, 새벽 네 시</b><em>거실 TV로 재생 중</em></span>
+                  <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
+                </div>
+              </div>
+            </div>
+            <p class="cap">Chromecast<em>거실 스피커·TV로 한 번에</em></p>
+          </div>
+
+          <!-- ④ FTP / FTPS 탐색 · 텔레그램 가져오기 -->
+          <div class="pwrap">
+            <div class="phone">
+              <span class="notch" aria-hidden="true"></span>
+              <div class="screen s-src">
+                <div class="sbar"><span>23:47</span><span><i></i><i></i><i></i></span></div>
+                <div class="sh"><span>음악 찾아보기</span><span class="sh-i">↻</span></div>
+
+                <div class="tabs">
+                  <span class="on">FTP</span>
+                  <span>텔레그램</span>
+                </div>
+
+                <div class="path">/NAS/Music/2026</div>
+
+                <div class="rows">
+                  <div class="row g"><span class="sq"></span><b>Jazz</b><em>24곡</em></div>
+                  <div class="row g"><span class="sq"></span><b>새벽의 피아노.flac</b><em>42.1MB</em></div>
+                  <div class="row g"><span class="sq"></span><b>여름밤 라이브</b><em>18곡</em></div>
+                </div>
+
+                <div class="tg-card">
+                  <span>
+                    <b>저장한 메시지</b>
+                    <small>12곡 · 텔레그램에서 가져오기</small>
+                  </span>
+                  <span class="go">가져오기</span>
+                </div>
+              </div>
+            </div>
+            <p class="cap">NAS · 텔레그램<em>FTP/FTPS 탐색과 음악 가져오기</em></p>
+          </div>
+
+        </div>
+
+        <p class="swipe-hint">← 옆으로 밀어 네 화면을 모두 볼 수 있어요 →</p>
+
+        <div class="brandmark">
+          <img src="assets/icon-64.png" alt="" width="22" height="22">
+          <span>디따울림</span>
+        </div>
+      </div>
+    </section>
 
     <!-- =========================================================
          소개 — 이름의 뜻과 아이콘의 무드
@@ -666,7 +1313,7 @@
     </section>
 
     <!-- =========================================================
-         주요 특징 3가지
+         주요 특징 6가지
          ========================================================= -->
     <section id="features" aria-labelledby="features-h">
       <div class="section-head">
@@ -772,17 +1419,16 @@
         <!-- 최신 빌드 상태 -->
         <article class="card">
           <div class="meta-row">
-            <span class="ver">v0.1</span>
+            <span class="ver">v1.0</span>
             <span class="date">2026. 12. 13.</span>
           </div>
-          <h3>첫 페이지 오픈</h3>
-          <p>디따울림의 공식 페이지가 문을 열었습니다. 아이콘과 소개, 앞으로의 소식이
-             이 한곳에 모입니다.</p>
-          <p>아직 배포된 빌드는 없습니다. 웹 플레이어와 안드로이드 앱이 준비되는 대로
-             다운로드 구역에서 바로 받을 수 있게 됩니다.</p>
+          <h3>Android APK 첫 배포</h3>
+          <p>디따울림 1.0 APK를 공개했습니다. 로컬 MP3/FLAC 재생, 인터넷 라디오,
+             Chromecast 출력, FTP/FTPS 탐색, 텔레그램 음악 가져오기를 한 번에 담은 첫 빌드입니다.</p>
+          <p>설치 파일은 아래 다운로드 구역이나 GitHub Release에서 받을 수 있습니다.</p>
           <div class="status-line">
             <span class="dot" aria-hidden="true"></span>
-            <span>배포된 빌드 없음 · 웹 플레이어 · APK 준비 중</span>
+            <span>APK v1.0 · 43.6MB · 설치 파일 배포 완료</span>
           </div>
         </article>
 
@@ -791,16 +1437,23 @@
           <h3 style="margin-bottom:16px;">업데이트 노트</h3>
           <ul class="note-list">
             <li class="note">
+              <span class="note-mark">v1.0</span>
+              <div>
+                <b>Android APK 첫 배포</b>
+                <span>로컬 재생 · 인터넷 라디오 · Chromecast · FTP/FTPS · 텔레그램 가져오기</span>
+              </div>
+            </li>
+            <li class="note">
               <span class="note-mark">v0.1</span>
               <div>
                 <b>페이지 공개</b>
-                <span>아이콘과 소개, 빌드 상태와 업데이트 기록 영역 구성</span>
+                <span>아이콘과 소개, 네 화면 미리보기와 업데이트 기록 구성</span>
               </div>
             </li>
             <!-- 새 버전이 나오면 위와 같은 <li class="note"> 항목을 맨 위에 추가하세요.
                  예)
                  <li class="note">
-                   <span class="note-mark">v0.2</span>
+                   <span class="note-mark">v1.1</span>
                    <div><b>웹 플레이어 베타</b><span>브라우저에서 바로 듣는 버전 공개</span></div>
                  </li>
             -->
@@ -811,7 +1464,7 @@
 
     <!-- =======================================================
          업데이트 히스토리 / 로드맵
-         완료된 항목은 class="tl-item done", 예정 항목은 class="tl-item next".
+         완료는 class="tl-item done", 예정은 class="tl-item next".
          ======================================================= -->
     <section id="history" aria-labelledby="history-h">
       <div class="section-head">
@@ -823,6 +1476,15 @@
         <ol class="timeline">
           <li class="tl-item next">
             <div class="tl-head">
+              <b>웹 플레이어 베타</b>
+              <span class="badge next">준비 중</span>
+            </div>
+            <span class="tl-when">예정</span>
+            <p>설치 없이 브라우저에서 바로 여는 버전. PC에서도 같은 플레이리스트를 그대로 이어 듣습니다.</p>
+          </li>
+
+          <li class="tl-item next">
+            <div class="tl-head">
               <b>플레이리스트 공유 · 내보내기</b>
               <span class="badge next">계획</span>
             </div>
@@ -830,22 +1492,13 @@
             <p>정성껏 고른 플레이리스트를 파일로 내보내고, 가까운 사람과 링크로 나눌 수 있게 됩니다.</p>
           </li>
 
-          <li class="tl-item next">
+          <li class="tl-item done">
             <div class="tl-head">
-              <b>Android APK 배포</b>
-              <span class="badge next">준비 중</span>
+              <b>Android APK 배포 (v1.0)</b>
+              <span class="badge done">완료</span>
             </div>
-            <span class="tl-when">예정</span>
-            <p>폰에 직접 설치해 들을 수 있는 앱. 잠금 화면에서도 곡이 끊기지 않도록 다듬고 있습니다.</p>
-          </li>
-
-          <li class="tl-item next">
-            <div class="tl-head">
-              <b>웹 플레이어 베타</b>
-              <span class="badge next">준비 중</span>
-            </div>
-            <span class="tl-when">예정</span>
-            <p>설치 없이 브라우저에서 바로 여는 버전. PC에서도 같은 플레이리스트를 그대로 이어 듣습니다.</p>
+            <span class="tl-when">2026. 12. 13.</span>
+            <p>첫 설치 파일을 공개했습니다. 폰에 직접 설치해 로컬 음원과 라디오, NAS, 텔레그램 음악을 함께 들을 수 있습니다.</p>
           </li>
 
           <li class="tl-item done">
@@ -854,18 +1507,14 @@
               <span class="badge done">완료</span>
             </div>
             <span class="tl-when">2026. 12. 13.</span>
-            <p>디따울림의 아이콘과 이름, 소개와 소식이 담긴 첫 페이지를 공개했습니다.</p>
+            <p>디따울림의 아이콘과 이름, 소개와 네 화면 미리보기를 담은 첫 페이지를 공개했습니다.</p>
           </li>
         </ol>
-        <!-- 새 기록은 위 <ol> 안의 맨 위에 <li class="tl-item done"> 로 추가하면
-             최신 항목이 가장 위에 오게 됩니다. -->
       </article>
     </section>
 
     <!-- =======================================================
-         DOWNLOADS — APK / 웹앱 / 음악·리소스
-         지금은 '준비 중' 상태입니다. 파일이 준비되면 아래 카드의
-         a 태그에 실제 주소를 넣고 tag 문구를 바꾸면 됩니다.
+         DOWNLOADS — APK / 웹 플레이어 / 음악·리소스
          ======================================================= -->
     <section id="downloads" aria-labelledby="downloads-h">
       <div class="section-head">
@@ -874,10 +1523,11 @@
       </div>
 
       <div class="dl-grid">
-        <!-- Android APK
-             사용법: assets/ 에 apk 파일을 올리고 href를 파일 경로로 바꾸세요.
-             <a class="dl card-link" href="assets/ditta-ullim-v0.2.apk" download> -->
-        <a class="dl card-link" href="#downloads" aria-disabled="true">
+        <!-- Android APK — GitHub Release v1.0
+             새 버전을 올릴 때: gh release create v1.1 assets/새파일.apk 로 올리고
+             아래 href와 <span class="tag">의 버전·용량을 바꾸세요. -->
+        <a class="dl card-link featured"
+           href="https://github.com/salong24cat/ditta-ullim/releases/download/v1.0/Ditta-Ullim-v1.0.apk" download>
           <span class="ico" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
                  stroke-linecap="round" stroke-linejoin="round">
@@ -886,13 +1536,11 @@
             </svg>
           </span>
           <strong>Android APK</strong>
-          <small>안드로이드 폰에 직접 설치하는 앱</small>
-          <span class="tag">준비 중</span>
+          <small>안드로이드 폰에 직접 설치하는 앱 · Ditta-Ullim-v1.0.apk</small>
+          <span class="tag live-tag">v1.0 · 43.6MB 다운로드</span>
         </a>
 
-        <!-- 웹앱 링크
-             사용법: 웹앱이 배포되면 href에 주소를 넣으세요.
-             <a class="dl card-link" href="https://..."> -->
+        <!-- 웹 플레이어: 주소가 생기면 href에 넣고 tag 문구를 바꾸세요. -->
         <a class="dl card-link" href="#downloads" aria-disabled="true">
           <span class="ico" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
@@ -906,8 +1554,7 @@
           <span class="tag">준비 중</span>
         </a>
 
-        <!-- 음악 파일 · 리소스
-             사용법: 음원 샘플·테마·아이콘팩 등을 올리고 링크를 추가하세요. -->
+        <!-- 음악 · 리소스: 샘플 음원·테마·아이콘팩을 올리고 링크를 추가하세요. -->
         <a class="dl card-link" href="#downloads" aria-disabled="true">
           <span class="ico" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"

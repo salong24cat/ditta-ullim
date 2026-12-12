@@ -1741,7 +1741,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                             message = message,
                             actionLabel = if (failedTrackId != null) "파일 다시 찾기" else null,
                             onAction = if (failedTrackId != null) {
-                                { relinkTrackId = failedTrackId; relinkPicker.launch(arrayOf("audio/*")) }
+                                { relinkTrackId = failedTrackId; relinkPicker.launch(arrayOf("*/*")) }
                             } else null,
                             onDismiss = { playerError = null; failedTrackId = null }
                         )
@@ -3555,10 +3555,14 @@ private fun LibraryScreen(
     val palette = LocalThemePalette.current
     val clean = palette.theme == VisualTheme.CLEAN
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val audioExts = setOf("mp3", "flac", "m4a", "aac", "wav", "ogg", "opus", "wma", "alac", "aiff", "aif", "dsf", "dff", "mp4", "3gp")
         val tracks = uris.mapNotNull { uri ->
             runCatching {
                 persistReadPermission(context, uri)
-                readTrackMetadata(context, uri)
+                val track = readTrackMetadata(context, uri)
+                val ext = track.fileName.substringAfterLast('.', "").lowercase()
+                val mime = track.mimeType.orEmpty()
+                if (mime.startsWith("audio/", true) || ext in audioExts || ext.isEmpty()) track else null
             }.getOrNull()
         }
         if (tracks.isNotEmpty()) onPersistTracks(tracks)
@@ -3607,7 +3611,7 @@ private fun LibraryScreen(
                         .size(32.dp)
                         .clip(CircleShape)
                         .background(Brush.linearGradient(listOf(palette.accent, palette.secondary)))
-                        .clickable { picker.launch(arrayOf("audio/*")) },
+                        .clickable { picker.launch(arrayOf("*/*")) },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = "파일 추가", tint = Color(0xFF06070C), modifier = Modifier.size(20.dp))
@@ -4282,11 +4286,11 @@ internal fun readTrackMetadata(context: Context, uri: Uri): LocalTrack {
         ?: "오디오 파일"
     val retriever = MediaMetadataRetriever()
     val (title, artist, album) = try {
-        retriever.setDataSource(context, uri)
+        runCatching { retriever.setDataSource(context, uri) }
         Triple(
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.takeIf(String::isNotBlank) ?: displayName.substringBeforeLast('.'),
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.takeIf(String::isNotBlank) ?: "알 수 없는 아티스트",
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM).orEmpty()
+            runCatching { retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE) }.getOrNull()?.takeIf(String::isNotBlank) ?: displayName.substringBeforeLast('.'),
+            runCatching { retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST) }.getOrNull()?.takeIf(String::isNotBlank) ?: "알 수 없는 아티스트",
+            runCatching { retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM) }.getOrNull().orEmpty()
         )
     } finally {
         runCatching { retriever.release() }

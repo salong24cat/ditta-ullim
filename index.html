@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>디따울림 · Ditta-Ullim</title>
+<meta name="description" content="디따울림 — 나만의 감성 음악 플레이어. 최신 빌드와 업데이트 소식을 한곳에서.">
+<meta name="theme-color" content="#08060f">
+
+<!-- 아이콘: assets/icon.png 원본 (축소본은 로딩 속도용) -->
+<link rel="icon" type="image/png" sizes="64x64" href="assets/icon-64.png">
+<link rel="icon" type="image/png" sizes="512x512" href="assets/icon-512.png">
+<link rel="icon" type="image/png" href="assets/icon.png">
+<link rel="apple-touch-icon" sizes="180x180" href="assets/icon-180.png">
+<link rel="apple-touch-icon" href="assets/icon.png">
+
+<!-- 링크 공유 미리보기 -->
+<meta property="og:title" content="디따울림 · Ditta-Ullim">
+<meta property="og:description" content="나만의 감성 음악 플레이어">
+<meta property="og:image" content="https://salong24cat.github.io/ditta-ullim/assets/icon-512.png">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://salong24cat.github.io/ditta-ullim/">
+
+<style>
+  :root {
+    --bg: #08060f;
+    --ink: #f4f1ff;
+    --muted: #a9a3c2;
+    --line: rgba(255, 255, 255, 0.11);
+    --glass: rgba(255, 255, 255, 0.045);
+    --pink: #ff5fa2;
+    --violet: #a06bff;
+    --emerald: #37e2c8;
+    --blue: #4aa8ff;
+    --radius: 22px;
+    --max: 940px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html { -webkit-text-size-adjust: 100%; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard",
+                 "Malgun Gothic", "Noto Sans KR", "Segoe UI", Roboto, sans-serif;
+    line-height: 1.6;
+    letter-spacing: -0.01em;
+    overflow-x: hidden;
+  }
+
+  /* ── 배경: 아이콘과 같은 우주빛 오로라 ───────────────────── */
+  .aurora {
+    position: fixed;
+    inset: 0;
+    z-index: -2;
+    background:
+      radial-gradient(60% 45% at 15% 8%,  rgba(255, 95, 162, 0.38), transparent 70%),
+      radial-gradient(55% 50% at 82% 12%, rgba(160, 107, 255, 0.34), transparent 72%),
+      radial-gradient(65% 55% at 78% 92%, rgba(55, 226, 200, 0.26), transparent 72%),
+      radial-gradient(60% 50% at 10% 88%, rgba(74, 168, 255, 0.20), transparent 72%),
+      var(--bg);
+  }
+
+  /* 아주 옅은 별가루 */
+  .grain {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    opacity: 0.5;
+    background-image:
+      radial-gradient(rgba(255,255,255,0.55) 0.6px, transparent 0.7px),
+      radial-gradient(rgba(255,255,255,0.35) 0.6px, transparent 0.7px);
+    background-size: 130px 130px, 190px 190px;
+    background-position: 0 0, 60px 90px;
+    mask-image: radial-gradient(ellipse 90% 80% at 50% 30%, #000 35%, transparent 100%);
+    -webkit-mask-image: radial-gradient(ellipse 90% 80% at 50% 30%, #000 35%, transparent 100%);
+  }
+
+  .wrap {
+    width: 100%;
+    max-width: var(--max);
+    margin: 0 auto;
+    padding: 0 22px;
+  }
+
+  /* ── 상단 바 ─────────────────────────────────────────── */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 20px 0 0;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: -0.02em;
+  }
+
+  .brand img {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    display: block;
+    box-shadow: 0 0 0 1px rgba(255,255,255,0.14);
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #d8f7f1;
+    background: rgba(55, 226, 200, 0.10);
+    border: 1px solid rgba(55, 226, 200, 0.28);
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--emerald);
+    box-shadow: 0 0 8px var(--emerald);
+  }
+
+  /* ── 히어로 ──────────────────────────────────────────── */
+  .hero {
+    text-align: center;
+    padding: 62px 0 10px;
+  }
+
+  .icon-stage {
+    position: relative;
+    width: 168px;
+    height: 168px;
+    margin: 0 auto 30px;
+  }
+
+  .icon-stage::before {
+    content: "";
+    position: absolute;
+    inset: -34px;
+    border-radius: 50%;
+    background: conic-gradient(from 200deg, rgba(255,95,162,0.55), rgba(160,107,255,0.5),
+                               rgba(74,168,255,0.5), rgba(55,226,200,0.55), rgba(255,95,162,0.55));
+    filter: blur(34px);
+    opacity: 0.55;
+    animation: pulse 9s ease-in-out infinite;
+  }
+
+  .icon-stage img {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: 38px;
+    display: block;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255,255,255,0.16);
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 0.45; transform: scale(0.97); }
+    50%      { opacity: 0.65; transform: scale(1.03); }
+  }
+
+  h1 {
+    margin: 0;
+    font-size: clamp(40px, 9vw, 64px);
+    line-height: 1.08;
+    letter-spacing: -0.045em;
+    font-weight: 800;
+    background: linear-gradient(100deg, #ffd0e2 0%, #ffffff 34%, #cfe9ff 62%, #b6fff2 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .latin {
+    display: block;
+    margin-top: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.34em;
+    text-transform: uppercase;
+    color: #b9b0d6;
+  }
+
+  .tagline {
+    margin: 22px auto 0;
+    max-width: 30ch;
+    font-size: clamp(16px, 3.6vw, 19px);
+    color: #ddd6f5;
+  }
+
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 30px;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding: 13px 22px;
+    border-radius: 14px;
+    font-size: 14px;
+    font-weight: 700;
+    text-decoration: none;
+    color: #0b0716;
+    background: linear-gradient(120deg, #ffd3e4, #e9dcff 45%, #c7fff3);
+    box-shadow: 0 10px 30px rgba(160, 107, 255, 0.28);
+    transition: transform .18s ease, box-shadow .18s ease;
+  }
+
+  .btn:hover { transform: translateY(-2px); box-shadow: 0 16px 38px rgba(160, 107, 255, 0.36); }
+
+  .btn.ghost {
+    color: var(--ink);
+    background: var(--glass);
+    border: 1px solid var(--line);
+    box-shadow: none;
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+
+  .btn.ghost:hover { background: rgba(255,255,255,0.08); }
+
+  .btn.soon {
+    color: #cfc9e4;
+    background: rgba(255,255,255,0.035);
+    border: 1px dashed rgba(255,255,255,0.20);
+    box-shadow: none;
+    cursor: default;
+  }
+
+  .btn.soon:hover { transform: none; }
+
+  /* ── 섹션 공통 ───────────────────────────────────────── */
+  section { padding: 46px 0 0; }
+
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: #e9e4ff;
+  }
+
+  .section-head .hint {
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  /* ── 글래스 카드 ─────────────────────────────────────── */
+  .card {
+    position: relative;
+    padding: 26px 26px 24px;
+    border-radius: var(--radius);
+    background: linear-gradient(160deg, rgba(255,255,255,0.075), rgba(255,255,255,0.025));
+    border: 1px solid var(--line);
+    backdrop-filter: blur(16px) saturate(120%);
+    -webkit-backdrop-filter: blur(16px) saturate(120%);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    overflow: hidden;
+  }
+
+  .card::after {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,0.45), transparent);
+  }
+
+  .card h3 {
+    margin: 0 0 6px;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+
+  .card p {
+    margin: 0;
+    font-size: 14px;
+    color: #c8c2de;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  .ver {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    color: #120a24;
+    background: linear-gradient(120deg, #ffc7dd, #d8c4ff 55%, #b8fff0);
+  }
+
+  .date {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .status-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 1px solid rgba(255,255,255,0.08);
+    font-size: 13px;
+    color: #ded9f2;
+  }
+
+  /* ── 업데이트 노트 ───────────────────────────────────── */
+  .note-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 14px;
+  }
+
+  .note {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 14px;
+    align-items: start;
+  }
+
+  .note-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    font-weight: 800;
+    color: #08121a;
+    background: linear-gradient(140deg, #b8fff0, #8fd8ff);
+    box-shadow: 0 0 18px rgba(55, 226, 200, 0.35);
+  }
+
+  .note b { display: block; font-size: 14px; font-weight: 700; }
+  .note span { font-size: 13px; color: var(--muted); }
+
+  /* ── 다운로드 준비 구역 ──────────────────────────────── */
+  .dl-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .dl {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 22px 20px;
+    border-radius: 18px;
+    background: rgba(255,255,255,0.035);
+    border: 1px solid var(--line);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    text-decoration: none;
+    color: inherit;
+    transition: border-color .2s ease, background .2s ease, transform .2s ease;
+  }
+
+  a.card-link:hover {
+    background: rgba(255,255,255,0.07);
+    border-color: rgba(255,255,255,0.24);
+    transform: translateY(-2px);
+  }
+
+  .dl .ico {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+    background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.1);
+    color: #dcd3ff;
+  }
+
+  .dl .ico svg { width: 17px; height: 17px; display: block; }
+
+  .dl strong { font-size: 14px; font-weight: 700; }
+  .dl small { font-size: 12px; color: var(--muted); line-height: 1.5; }
+
+  .tag {
+    align-self: flex-start;
+    margin-top: 2px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: #cfc7e8;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.12);
+  }
+
+  /* ── 푸터 ────────────────────────────────────────────── */
+  footer {
+    margin-top: 54px;
+    padding: 26px 0 44px;
+    border-top: 1px solid rgba(255,255,255,0.07);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12px;
+    color: #8f89a8;
+  }
+
+  footer a { color: #c6bedf; text-decoration: none; border-bottom: 1px solid rgba(198,190,223,0.3); }
+  footer a:hover { color: #fff; }
+
+  @media (max-width: 720px) {
+    .hero { padding-top: 44px; }
+    .icon-stage { width: 132px; height: 132px; margin-bottom: 26px; }
+    .icon-stage img { border-radius: 30px; }
+    .grid, .dl-grid { grid-template-columns: 1fr; }
+    .card { padding: 22px 20px; }
+    section { padding-top: 36px; }
+    .section-head { flex-direction: column; gap: 4px; align-items: flex-start; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .icon-stage::before { animation: none; }
+    .btn, a.card-link { transition: none; }
+  }
+</style>
+</head>
+<body>
+<div class="aurora" aria-hidden="true"></div>
+<div class="grain" aria-hidden="true"></div>
+
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand">
+      <img src="assets/icon-64.png" alt="" width="30" height="30">
+      <span>디따울림</span>
+    </div>
+    <span class="pill"><span class="dot"></span>v0.1 · 페이지 오픈</span>
+  </header>
+
+  <!-- =========================================================
+       HERO — 아이콘, 이름, 한 줄 소개
+       ========================================================= -->
+  <main>
+    <div class="hero">
+      <div class="icon-stage">
+        <img src="assets/icon-512.png" width="168" height="168"
+             alt="디따울림 앱 아이콘 — 보랏빛 우주 배경 위 반투명 유리 질감의 D와 음악 파형">
+      </div>
+
+      <h1>디따울림</h1>
+      <span class="latin">Ditta-Ullim</span>
+
+      <!-- 한 줄 소개 -->
+      <p class="tagline">나만의 감성 음악 플레이어</p>
+
+      <div class="hero-actions">
+        <a class="btn soon" href="#downloads" aria-disabled="true">다운로드 준비 중</a>
+        <a class="btn ghost" href="#updates">업데이트 보기</a>
+      </div>
+    </div>
+
+    <!-- =======================================================
+         최신 빌드 상태 + 업데이트 노트
+         ======================================================= -->
+    <section id="updates" aria-labelledby="updates-h">
+      <div class="section-head">
+        <h2 id="updates-h">최신 업데이트 · 빌드 상태</h2>
+        <span class="hint">2026.12.13 기준</span>
+      </div>
+
+      <div class="grid">
+        <!-- 최신 빌드 상태 -->
+        <article class="card">
+          <div class="meta-row">
+            <span class="ver">v0.1</span>
+            <span class="date">2026. 12. 13.</span>
+          </div>
+          <h3>첫 페이지 오픈</h3>
+          <p>디따울림의 공식 페이지가 열렸습니다. 앱 아이콘과 소식을 이곳에서 한눈에 볼 수 있습니다.</p>
+          <div class="status-line">
+            <span class="dot" aria-hidden="true"></span>
+            <span>배포된 빌드 없음 · APK·웹앱 준비 중</span>
+          </div>
+        </article>
+
+        <!-- 업데이트 노트 -->
+        <article class="card">
+          <h3 style="margin-bottom:14px;">업데이트 노트</h3>
+          <ul class="note-list">
+            <li class="note">
+              <span class="note-mark">v0.1</span>
+              <div>
+                <b>페이지 공개</b>
+                <span>아이콘 · 소개 · 빌드 상태 영역 구성</span>
+              </div>
+            </li>
+            <!-- 새 버전이 나오면 위와 같은 <li class="note"> 항목을 아래에 추가하세요.
+                 예)
+                 <li class="note">
+                   <span class="note-mark">v0.2</span>
+                   <div><b>APK 첫 배포</b><span>안드로이드 설치 파일 공개</span></div>
+                 </li>
+            -->
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <!-- =======================================================
+         DOWNLOADS — APK / 웹앱 / 음악·리소스
+         지금은 '준비 중' 상태입니다. 파일이 준비되면 아래 카드의
+         a 태그에 실제 주소를 넣고 tag 문구를 바꾸면 됩니다.
+         ======================================================= -->
+    <section id="downloads" aria-labelledby="downloads-h">
+      <div class="section-head">
+        <h2 id="downloads-h">다운로드</h2>
+        <span class="hint">새 빌드가 올라오면 이곳에서 받을 수 있어요</span>
+      </div>
+
+      <div class="dl-grid">
+        <!-- Android APK
+             사용법: assets/ 에 apk 파일을 올리고 href를 파일 경로로 바꾸세요.
+             <a class="dl card-link" href="assets/ditta-ullim-v0.2.apk" download> -->
+        <a class="dl card-link" href="#downloads" aria-disabled="true">
+          <span class="ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                 stroke-linecap="round" stroke-linejoin="round">
+              <rect x="6" y="2.5" width="12" height="19" rx="3"></rect>
+              <path d="M12 6.5v9M8.6 12.2 12 15.6l3.4-3.4"></path>
+            </svg>
+          </span>
+          <strong>Android APK</strong>
+          <small>안드로이드 폰에 직접 설치하는 파일</small>
+          <span class="tag">준비 중</span>
+        </a>
+
+        <!-- 웹앱 링크
+             사용법: 웹앱이 배포되면 href에 주소를 넣으세요.
+             <a class="dl card-link" href="https://..."> -->
+        <a class="dl card-link" href="#downloads" aria-disabled="true">
+          <span class="ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                 stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"></circle>
+              <path d="M3 12h18M12 3c2.6 2.6 2.6 15.4 0 18M12 3c-2.6 2.6-2.6 15.4 0 18"></path>
+            </svg>
+          </span>
+          <strong>웹앱</strong>
+          <small>브라우저에서 바로 여는 버전</small>
+          <span class="tag">준비 중</span>
+        </a>
+
+        <!-- 음악 파일 · 리소스
+             사용법: 음원 샘플·테마·아이콘팩 등을 올리고 링크를 추가하세요. -->
+        <a class="dl card-link" href="#downloads" aria-disabled="true">
+          <span class="ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                 stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 18V6l10-2v12"></path>
+              <circle cx="6.5" cy="18.5" r="2.5"></circle>
+              <circle cx="16.5" cy="16.5" r="2.5"></circle>
+            </svg>
+          </span>
+          <strong>음악 · 리소스</strong>
+          <small>샘플 음원, 테마, 아이콘 팩</small>
+          <span class="tag">준비 중</span>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>© 2026 디따울림 · Ditta-Ullim</span>
+    <a href="https://github.com/salong24cat/ditta-ullim" target="_blank" rel="noopener">GitHub 저장소</a>
+  </footer>
+</div>
+</body>
+</html>

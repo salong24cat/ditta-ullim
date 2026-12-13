@@ -22,8 +22,12 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.collect.ImmutableList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -33,9 +37,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
-class ScheduledPlaybackService : MediaSessionService() {
+class ScheduledPlaybackService : MediaLibraryService() {
     private var castPlayer: CastPlayer? = null
-    private var mediaSession: MediaSession? = null
+    private var mediaSession: MediaLibrarySession? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var sleepTimerJob: Job? = null
     private var reconnectJob: Job? = null
@@ -96,6 +100,10 @@ class ScheduledPlaybackService : MediaSessionService() {
             }
             .build()
         castPlayer?.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                NowPlayingWidgetSupport.updateFromPlayer(this@ScheduledPlaybackService, player)
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 reconnectJob?.cancel()
                 stableJob?.cancel()
@@ -145,6 +153,9 @@ class ScheduledPlaybackService : MediaSessionService() {
                 ListeningAudioSettings.audioSessionId = audioSessionId
                 if (audioSessionId != 0) {
                     AudioEqualizerManager.attach(this@ScheduledPlaybackService, audioSessionId)
+                    AudioEnhancementManager.attach(this@ScheduledPlaybackService, audioSessionId)
+                } else {
+                    AudioEnhancementManager.detach()
                 }
             }
         })
@@ -172,13 +183,121 @@ class ScheduledPlaybackService : MediaSessionService() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        mediaSession = MediaSession.Builder(this, requireNotNull(castPlayer))
+        mediaSession = MediaLibrarySession.Builder(this, requireNotNull(castPlayer), object : MediaLibrarySession.Callback {
+
+            override fun onGetLibraryRoot(
+                session: MediaLibrarySession,
+                browser: MediaSession.ControllerInfo,
+                params: LibraryParams?
+            ): ListenableFuture<LibraryResult<MediaItem>> = Futures.immediateFuture(
+                if (isAllowedBrowser(browser)) LibraryResult.ofItem(folder(ROOT_ID, "디따울림"), params)
+                else LibraryResult.ofError(LibraryResult.RESULT_ERROR_PERMISSION_DENIED, params)
+            )
+
+            override fun onGetChildren(
+                session: MediaLibrarySession,
+                browser: MediaSession.ControllerInfo,
+                parentId: String,
+                page: Int,
+                pageSize: Int,
+                params: LibraryParams?
+            ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+                if (!isAllowedBrowser(browser)) {
+                    return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_PERMISSION_DENIED, params))
+                }
+                if (page < 0 || pageSize <= 0) {
+                    return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE, params))
+                }
+                val data = AppStorage(this@ScheduledPlaybackService).load()
+                val all = when (parentId) {
+                    ROOT_ID -> listOf(folder(MUSIC_ID, "내 음악"), folder(RADIO_ID, "라디오"))
+                    MUSIC_ID -> data.tracks.mapNotNull { track ->
+                        track.uri.takeIf(String::isNotBlank)?.let { uri ->
+                            playable("$TRACK_PREFIX${track.id}", uri, track.title, track.artist, track.album)
+                        }
+                    }
+                    RADIO_ID -> data.stations.filter(::isPermittedStation).map { station ->
+                        playable("$STATION_PREFIX${station.id}", station.url, station.name, "라디오")
+                    }
+                    else -> emptyList()
+                }
+                val start = (page.toLong() * pageSize).coerceAtMost(all.size.toLong()).toInt()
+                val end = (start.toLong() + pageSize).coerceAtMost(all.size.toLong()).toInt()
+                return Futures.immediateFuture(LibraryResult.ofItemList(all.subList(start, end), params))
+            }
+
+            override fun onGetItem(
+                session: MediaLibrarySession,
+                browser: MediaSession.ControllerInfo,
+                mediaId: String
+            ): ListenableFuture<LibraryResult<MediaItem>> {
+                if (!isAllowedBrowser(browser)) {
+                    return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_PERMISSION_DENIED))
+                }
+                val item = browserItem(mediaId)
+                return Futures.immediateFuture(
+                    if (item == null) LibraryResult.ofError(LibraryResult.RESULT_ERROR_PERMISSION_DENIED)
+                    else LibraryResult.ofItem(item, null)
+                )
+            }
+
+            override fun onSetMediaItems(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                mediaItems: List<MediaItem>,
+                startIndex: Int,
+                startPositionMs: Long
+            ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                val resolved = mediaItems.mapNotNull { requested ->
+                    browserItem(requested.mediaId) ?: if (requested.mediaId.startsWith(TRACK_PREFIX) || requested.mediaId.startsWith(STATION_PREFIX)) null else requested
+                }
+                return if (resolved.isEmpty() || resolved.size != mediaItems.size) {
+                    Futures.immediateFailedFuture(IllegalArgumentException("Unknown or unauthorized browser item"))
+                } else Futures.immediateFuture(
+                    MediaSession.MediaItemsWithStartPosition(resolved, startIndex.coerceIn(0, resolved.lastIndex), startPositionMs)
+                )
+            }
+        })
             .setSessionActivity(sessionActivity)
             .build()
         restoreSleepTimer()
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = mediaSession
+
+    private fun browserItem(mediaId: String): MediaItem? {
+        val data = AppStorage(this).load()
+        return when {
+            mediaId.startsWith(TRACK_PREFIX) -> data.tracks.firstOrNull { it.id == mediaId.removePrefix(TRACK_PREFIX) }
+                ?.takeIf { it.uri.isNotBlank() }
+                ?.let { playable(mediaId, it.uri, it.title, it.artist, it.album) }
+            mediaId.startsWith(STATION_PREFIX) -> data.stations.firstOrNull { it.id == mediaId.removePrefix(STATION_PREFIX) }
+                ?.takeIf(::isPermittedStation)
+                ?.let { playable(mediaId, it.url, it.name, "라디오") }
+            mediaId == ROOT_ID -> folder(ROOT_ID, "디따울림")
+            mediaId == MUSIC_ID -> folder(MUSIC_ID, "내 음악")
+            mediaId == RADIO_ID -> folder(RADIO_ID, "라디오")
+            else -> null
+        }
+    }
+
+    private fun isAllowedBrowser(controller: MediaSession.ControllerInfo): Boolean =
+        controller.packageName == packageName || controller.packageName == ANDROID_AUTO_PACKAGE
+
+    private fun isPermittedStation(station: Station): Boolean = station.permissionConfirmed &&
+        (station.url.startsWith("http://", true) || station.url.startsWith("https://", true))
+
+    private fun folder(id: String, title: String): MediaItem = MediaItem.Builder()
+        .setMediaId(id)
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setIsBrowsable(true).setIsPlayable(false).build())
+        .build()
+
+    private fun playable(id: String, uri: String, title: String, artist: String, album: String = ""): MediaItem = MediaItem.Builder()
+        .setMediaId(id)
+        .setUri(uri)
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album)
+            .setIsBrowsable(false).setIsPlayable(true).build())
+        .build()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -199,6 +318,7 @@ class ScheduledPlaybackService : MediaSessionService() {
                     .remove(SLEEP_TIMER_DEADLINE_KEY)
                     .apply()
             }
+            ACTION_SLEEP_AFTER_RECORDING -> castPlayer?.pause()
         }
         if (intent?.action == ACTION_PLAY) {
             val stationName = intent.getStringExtra(EXTRA_STATION_NAME) ?: "예약 방송"
@@ -232,6 +352,7 @@ class ScheduledPlaybackService : MediaSessionService() {
         stableJob?.cancel()
         serviceScope.cancel()
         AudioEqualizerManager.detach()
+        AudioEnhancementManager.detach()
         mediaSession?.let { session ->
             session.player.release()
             session.release()
@@ -262,9 +383,16 @@ class ScheduledPlaybackService : MediaSessionService() {
     }
 
     companion object {
+        private const val ROOT_ID = "root"
+        private const val MUSIC_ID = "music"
+        private const val RADIO_ID = "radio"
+        private const val TRACK_PREFIX = "library-track:"
+        private const val STATION_PREFIX = "library-station:"
+        private const val ANDROID_AUTO_PACKAGE = "com.google.android.projection.gearhead"
         const val ACTION_PLAY = "com.wavepocket.radio.action.PLAY_SCHEDULED_STATION"
         const val ACTION_SET_SLEEP_TIMER = "com.wavepocket.radio.action.SET_SLEEP_TIMER"
         const val ACTION_CANCEL_SLEEP_TIMER = "com.wavepocket.radio.action.CANCEL_SLEEP_TIMER"
+        const val ACTION_SLEEP_AFTER_RECORDING = "com.wavepocket.radio.action.SLEEP_AFTER_RECORDING"
         const val EXTRA_STATION_NAME = "scheduled_station_name"
         const val EXTRA_STATION_URL = "scheduled_station_url"
         const val EXTRA_SLEEP_TIMER_DEADLINE = "sleep_timer_deadline_ms"

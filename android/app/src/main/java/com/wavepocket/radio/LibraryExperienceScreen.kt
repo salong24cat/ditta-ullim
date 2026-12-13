@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
@@ -97,6 +99,7 @@ private enum class LibraryMode(val label: String) {
 internal fun LibraryExperienceScreen(
     modifier: Modifier,
     data: AppData,
+    listeningHistory: List<ListeningEntry>,
     ftpServers: List<FtpServer>,
     selectedPlaylistId: String,
     onSelectPlaylist: (String) -> Unit,
@@ -112,6 +115,7 @@ internal fun LibraryExperienceScreen(
     onRemoveTrack: (String) -> Unit,
     onDeletePlaylist: (Playlist) -> Unit,
     onPersistTracks: (List<LocalTrack>) -> Unit,
+    onAddTracksNext: (List<LocalTrack>) -> Unit,
     onAddToPlaylists: (Collection<String>, Set<String>) -> Unit,
     onImportM3u: (M3uImportResult) -> Unit,
     onM3uError: (Throwable) -> Unit,
@@ -135,6 +139,12 @@ internal fun LibraryExperienceScreen(
     var showM3uTransfer by remember { mutableStateOf(false) }
     var showMoodTags by remember { mutableStateOf(false) }
     var showMaintenance by remember { mutableStateOf(false) }
+    var showSmartMix by remember { mutableStateOf(false) }
+    var showAutomaticMoodQueue by remember { mutableStateOf(false) }
+    var showListeningStats by remember { mutableStateOf(false) }
+    var showFolderBrowser by remember { mutableStateOf(false) }
+    var showWifiMusicUpload by remember { mutableStateOf(false) }
+    var folderBrowserError by remember { mutableStateOf<String?>(null) }
     var showAddToPlaylist by remember { mutableStateOf(false) }
     var selectedTrackIds by remember { mutableStateOf(setOf<String>()) }
     var chosenPlaylistIds by remember { mutableStateOf(setOf<String>()) }
@@ -229,6 +239,12 @@ internal fun LibraryExperienceScreen(
                 }
                 IconButton(onClick = { selectedTrackIds = emptySet() }) {
                     Icon(Icons.Filled.Close, "선택 해제", tint = muted, modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = {
+                    onAddTracksNext(data.tracks.filter { it.id in selectedTrackIds })
+                    selectedTrackIds = emptySet()
+                }) {
+                    Icon(Icons.Filled.QueueMusic, "선택 곡을 다음에 재생", tint = secondary, modifier = Modifier.size(21.dp))
                 }
             } else {
                 IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) query = "" }) {
@@ -409,13 +425,57 @@ internal fun LibraryExperienceScreen(
                 subtitle = "폴더 안의 오디오 파일을 모두 불러옵니다",
                 tint = secondary
             ) { showImportMenu = false; folderPicker.launch(null) }
+            LibrarySheetRow(
+                icon = Icons.Filled.Cloud,
+                title = "컴퓨터에서 Wi-Fi로 가져오기",
+                subtitle = "같은 Wi-Fi의 브라우저에서 음악 파일을 전송",
+                tint = accent
+            ) { showImportMenu = false; showWifiMusicUpload = true }
             LibrarySheetClose { showImportMenu = false }
         }
+    }
+
+    if (showWifiMusicUpload) {
+        WifiMusicUploadSheet(
+            onDismiss = { showWifiMusicUpload = false },
+            onUploaded = { file ->
+                onPersistTracks(listOf(LocalTrack(
+                    uri = Uri.fromFile(file).toString(),
+                    title = file.nameWithoutExtension,
+                    mimeType = WifiMusicUploadServer.contentTypeFor(file.name),
+                    fileName = file.name
+                )))
+            }
+        )
     }
 
     if (showMoreMenu) {
         GlassSheet(onDismiss = { showMoreMenu = false }) {
             LibrarySheetHeader("보관함 도구", "플레이리스트 · 외부 가져오기 · 정리")
+            LibrarySheetRow(
+                icon = Icons.Filled.Shuffle,
+                title = "스마트 믹스",
+                subtitle = "자주 듣는 곡과 오래 쉬었던 곡을 함께 재생",
+                tint = secondary
+            ) { showMoreMenu = false; showSmartMix = true }
+            LibrarySheetRow(
+                icon = Icons.Filled.Alarm,
+                title = "시간대 무드 큐",
+                subtitle = "시간대별 태그를 우선하고 최근 들은 곡은 뒤로",
+                tint = accent
+            ) { showMoreMenu = false; showAutomaticMoodQueue = true }
+            LibrarySheetRow(
+                icon = Icons.Filled.QueueMusic,
+                title = "청취 통계",
+                subtitle = "일간·주간 기록과 자주 들은 곡·방송",
+                tint = accent
+            ) { showMoreMenu = false; showListeningStats = true }
+            LibrarySheetRow(
+                icon = Icons.Filled.LibraryMusic,
+                title = "폴더별 탐색",
+                subtitle = "폴더 구조를 따라가며 폴더 전체를 재생",
+                tint = secondary
+            ) { showMoreMenu = false; folderBrowserError = null; showFolderBrowser = true }
             LibrarySheetRow(
                 icon = Icons.Filled.QueueMusic,
                 title = "플레이리스트 선택",
@@ -465,6 +525,120 @@ internal fun LibraryExperienceScreen(
 
     if (showMaintenance) {
         LibraryMaintenanceDialog(data = data, onRemove = onRemoveLibraryEntries, onDismiss = { showMaintenance = false })
+    }
+
+    if (showSmartMix) {
+        SmartMixDialog(
+            tracks = data.tracks,
+            history = listeningHistory,
+            nowMs = System.currentTimeMillis(),
+            onPlayTracks = onPlayPlaylist,
+            onDismiss = { showSmartMix = false }
+        )
+    }
+
+    if (showAutomaticMoodQueue) {
+        val now = remember { System.currentTimeMillis() }
+        val tagRows = remember { TrackMoodTagStore(context).all() }
+        val items = remember(data.tracks, listeningHistory, tagRows, now) {
+            automaticMoodQueue(data.tracks, tagRows, listeningHistory, now)
+        }
+        GlassSheet(onDismiss = { showAutomaticMoodQueue = false }) {
+            val label = when (daypartAt(now)) {
+                QueueDaypart.MORNING -> "아침"
+                QueueDaypart.AFTERNOON -> "오후"
+                QueueDaypart.NIGHT -> "밤"
+            }
+            LibrarySheetHeader("$label 무드 큐", "시간대와 태그를 비교하고 최근 24시간 들은 곡은 뒤로 배치합니다.")
+            if (items.isEmpty()) {
+                Text("내 음악을 추가하면 무드 큐를 만들 수 있어요.", color = muted, fontSize = 12.sp)
+            } else {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items.take(8).forEachIndexed { index, item ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .glass(shape = RoundedCornerShape(14.dp), tintAlpha = 0.04f, strokeAlpha = 0.12f)
+                                .padding(horizontal = 11.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                (index + 1).toString().padStart(2, '0'),
+                                color = accent,
+                                fontSize = 9.sp,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.width(22.dp)
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(item.track.title, color = text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    item.matchedTags.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: "태그 없음",
+                                    color = muted,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+                if (items.size > 8) {
+                    Text("상위 8곡만 보여 줍니다 · 재생은 ${items.size}곡 전체", color = muted, fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp))
+                }
+                LibraryPrimaryAction(label = "${items.size}곡 재생", icon = Icons.Filled.PlayArrow) {
+                    showAutomaticMoodQueue = false
+                    onPlayPlaylist(items.map { it.track })
+                }
+            }
+            LibrarySheetClose { showAutomaticMoodQueue = false }
+        }
+    }
+
+    if (showListeningStats) {
+        ListeningStatsDashboard(
+            entries = listeningHistory,
+            nowMillis = System.currentTimeMillis(),
+            onDismiss = { showListeningStats = false }
+        )
+    }
+
+    if (showFolderBrowser) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = {
+                showFolderBrowser = false
+                folderBrowserError = null
+            },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 22.dp)
+                    .background(
+                        Brush.verticalGradient(listOf(Color(0xFF0A0D16), Color(0xFF06070C), Color(0xFF0A1220))),
+                        RoundedCornerShape(26.dp)
+                    )
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(26.dp))
+            ) {
+                Column(Modifier.fillMaxSize()) {
+                    folderBrowserError?.let { message ->
+                        Text(message, color = Color(0xFFFF8E8E), fontSize = 11.sp, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                    SafFolderPlaybackScreen(
+                        modifier = Modifier.weight(1f),
+                        onPlayTracks = { tracks ->
+                            showFolderBrowser = false
+                            folderBrowserError = null
+                            onPlayPlaylist(tracks)
+                        },
+                        onError = { folderBrowserError = it }
+                    )
+                }
+            }
+        }
     }
 
     if (showMoodTags) {

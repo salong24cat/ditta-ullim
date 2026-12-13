@@ -48,14 +48,23 @@ import kotlin.math.abs
  * 낮은 높이의 얇은 막대로 두고, 표시할 수 없을 때만 한 줄 안내를 붙인다.
  */
 @Composable
-internal fun LiveAudioWaveform(isPlaying: Boolean, isCasting: Boolean) {
+internal fun LiveAudioWaveform(
+    isPlaying: Boolean,
+    isCasting: Boolean,
+    visualPolicy: BatterySaverVisualPolicy
+) {
     var bars by remember { mutableStateOf(FloatArray(28)) }
     var available by remember { mutableStateOf(false) }
-    LaunchedEffect(isPlaying, isCasting) {
+    val refreshHz = visualPolicy.waveformRefreshHz
+    DisposableEffect(isPlaying, isCasting, visualPolicy.captureWaveform) {
+        ListeningAudioSettings.captureWaveform = isPlaying && !isCasting && visualPolicy.captureWaveform
+        onDispose { ListeningAudioSettings.captureWaveform = false }
+    }
+    LaunchedEffect(isPlaying, isCasting, refreshHz) {
         while (true) {
             available = ListeningAudioSettings.pcmAvailable && ListeningAudioSettings.audioSessionId > 0 && !isCasting
             bars = if (isPlaying && available) ListeningAudioSettings.levels.copyOf() else FloatArray(28)
-            delay(100)
+            delay(1_000L / refreshHz)
         }
     }
     Column(Modifier.fillMaxWidth().padding(top = 5.dp)) {
@@ -97,6 +106,11 @@ internal fun ListeningAudioDialog(isCasting: Boolean, onDismiss: () -> Unit) {
     var normalized by remember { mutableStateOf(ListeningAudioSettings.normalize) }
     var mono by remember { mutableStateOf(ListeningAudioSettings.mono) }
     var balance by remember { mutableFloatStateOf(ListeningAudioSettings.balance) }
+    var bass by remember(context) {
+        AudioEnhancementManager.loadSettings(context)
+        mutableFloatStateOf(AudioEnhancementManager.currentBassStrength.toFloat())
+    }
+    var space by remember(context) { mutableFloatStateOf(AudioEnhancementManager.currentSpaceStrength.toFloat()) }
     GlassSheet(onDismiss = onDismiss) {
         Text("소리 조절", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(
@@ -168,9 +182,54 @@ internal fun ListeningAudioDialog(isCasting: Boolean, onDismiss: () -> Unit) {
                 Text("오른쪽", color = Muted, fontSize = 10.sp)
             }
         }
+        SheetSectionLabel("베이스 & 공간감")
+        AudioEnhancementSlider(
+            title = "베이스 부스트",
+            description = "저음을 더해요 · 0%는 끔",
+            value = bass,
+            onValueChange = { bass = it; AudioEnhancementManager.setBassStrength(context, it.toInt()) }
+        )
+        AudioEnhancementSlider(
+            title = "공간감",
+            description = "기기의 Virtualizer 효과 · 0%는 끔",
+            value = space,
+            onValueChange = { space = it; AudioEnhancementManager.setSpaceStrength(context, it.toInt()) }
+        )
         TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
             Text("닫기", color = Muted)
         }
+    }
+}
+
+@Composable
+private fun AudioEnhancementSlider(
+    title: String,
+    description: String,
+    value: Float,
+    onValueChange: (Float) -> Unit
+) {
+    Column(
+        Modifier.fillMaxWidth()
+            .glass(shape = RoundedCornerShape(16.dp), tintAlpha = 0.05f, strokeAlpha = 0.16f)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(description, color = Muted, fontSize = 10.sp)
+            }
+            Text("${value.toInt()}%", color = SecondaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = 0f..100f,
+            colors = SliderDefaults.colors(
+                thumbColor = SecondaryAccent,
+                activeTrackColor = SecondaryAccent,
+                inactiveTrackColor = Color.White.copy(alpha = 0.12f)
+            )
+        )
     }
 }
 

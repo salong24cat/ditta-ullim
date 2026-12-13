@@ -89,14 +89,30 @@ internal fun LyricsDialog(
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     itemsIndexed(timedLines) { index, line ->
-                        Text(
-                            line.text.ifBlank { "♪" },
-                            color = if (index == activeIndex) Accent else TextPrimary.copy(alpha = 0.70f),
-                            fontSize = if (index == activeIndex) 17.sp else 14.sp,
-                            fontWeight = if (index == activeIndex) FontWeight.Bold else FontWeight.Medium,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 3.dp)
-                        )
+                        val active = index == activeIndex
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (active) Modifier.glass(
+                                        shape = RoundedCornerShape(12.dp),
+                                        tint = Accent,
+                                        tintAlpha = 0.10f,
+                                        strokeAlpha = 0.22f
+                                    ) else Modifier
+                                )
+                                .padding(horizontal = 7.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                line.text.ifBlank { "♪" },
+                                color = if (active) Accent else TextPrimary.copy(alpha = 0.70f),
+                                fontSize = if (active) 17.sp else 14.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
                 else -> LazyColumn(Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 400.dp)) {

@@ -65,7 +65,7 @@ class StreamRecorder(context: Context) {
                 val musicDir = appContext.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: appContext.filesDir
                 val dir = File(musicDir, "디따울림").apply { mkdirs() }
                 val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-                val recordingFile = File(dir, "디따울림-$stamp.mp3")
+                val recordingFile = File.createTempFile("디따울림-$stamp-", ".mp3", dir)
                 localFile = recordingFile
                 synchronized(this) {
                     if (!isActive(activeRunId)) return@thread

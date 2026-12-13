@@ -1,6 +1,7 @@
 package com.wavepocket.radio
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,7 +26,9 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -44,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -54,12 +58,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.Locale
 
-private val FtpAccent = Color(0xFF3D73D9)
-private val FtpMuted = Color(0xFFA9BCD8)
+private val FtpAccent = Color(0xFF2FE3B4)
+private val FtpMuted = Color(0xFFB8BAD0)
 private val FtpEncodings = listOf("UTF-8", "CP949", "EUC-KR")
 
 @Composable
@@ -70,7 +78,8 @@ fun FtpBrowserDialog(
     onSaveServer: (FtpServer, String?) -> Boolean,
     onDeleteServer: (FtpServer) -> Unit,
     onPlayFile: (FtpServer, FtpEntry) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onPrefetchComplete: (List<java.io.File>) -> Unit = {}
 ) {
     var selectedServer by remember { mutableStateOf<FtpServer?>(null) }
     var currentPath by remember(selectedServer?.id) { mutableStateOf("/") }
@@ -81,6 +90,11 @@ fun FtpBrowserDialog(
     var editingServer by remember { mutableStateOf<FtpServer?>(null) }
     var deleteTarget by remember { mutableStateOf<FtpServer?>(null) }
     var refreshToken by remember { mutableStateOf(0) }
+    var prefetchProgress by remember { mutableStateOf<FtpPrefetchProgress?>(null) }
+    var prefetchMessage by remember { mutableStateOf<String?>(null) }
+    var prefetchJob by remember { mutableStateOf<Job?>(null) }
+    var prefetchCancellation by remember { mutableStateOf<AtomicBoolean?>(null) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(selectedServer?.id, currentPath, refreshToken) {
         val server = selectedServer ?: return@LaunchedEffect
@@ -125,9 +139,11 @@ fun FtpBrowserDialog(
             val target = deleteTarget
             AlertDialog(
                 onDismissRequest = { deleteTarget = null },
-                containerColor = Color(0xF00C1626),
-                title = { Text("FTP 서버 삭제", color = Color.White) },
-                text = { Text("${target?.name.orEmpty()} 연결 정보와 저장된 비밀번호를 삭제할까요?", color = FtpMuted) },
+                containerColor = GlassDialogBase,
+                shape = GlassDialogShape,
+                modifier = glassDialogModifier(),
+                title = { Text("FTP 서버 삭제", color = TextPrimary) },
+                text = { Text("${target?.name.orEmpty()} 연결 정보와 저장된 비밀번호를 삭제할까요?", color = FtpMuted, fontSize = 13.sp, lineHeight = 19.sp) },
                 confirmButton = {
                     TextButton(onClick = {
                         target?.let { server ->
@@ -135,25 +151,27 @@ fun FtpBrowserDialog(
                             if (selectedServer?.id == server.id) selectedServer = null
                         }
                         deleteTarget = null
-                    }) { Text("삭제") }
+                    }) { Text("삭제", color = Color(0xFFFF8A96)) }
                 },
-                dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("취소") } }
+                dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("취소", color = FtpMuted) } }
             )
         }
         else -> {
             AlertDialog(
                 onDismissRequest = onDismiss,
-                containerColor = Color(0xF00C1626),
+                containerColor = GlassDialogBase,
+                shape = GlassDialogShape,
+                modifier = glassDialogModifier(),
                 title = {
                     if (selectedServer == null) {
-                        Text("FTP 음악 서버", color = Color.White)
+                        Text("FTP 음악 서버", color = TextPrimary, fontWeight = FontWeight.Bold)
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = { selectedServer = null }) {
-                                Icon(Icons.Filled.ArrowBack, contentDescription = "서버 목록", tint = Color.White)
+                                Icon(Icons.Filled.ArrowBack, contentDescription = "서버 목록", tint = TextPrimary)
                             }
                             Column {
-                                Text(selectedServer?.name.orEmpty(), color = Color.White, fontSize = 18.sp)
+                                Text(selectedServer?.name.orEmpty(), color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                                 Text(
                                     "${selectedServer?.host}:${selectedServer?.port} · ${if (selectedServer?.useFtps == true) "FTPS" else "FTP"} · ${selectedServer?.filenameEncoding}",
                                     color = FtpMuted,
@@ -175,14 +193,15 @@ fun FtpBrowserDialog(
                                 servers.forEach { server ->
                                     Card(
                                         onClick = { selectedServer = server; currentPath = "/" },
-                                        colors = CardDefaults.cardColors(containerColor = Color(0xB3162438)),
-                                        shape = RoundedCornerShape(14.dp)
+                                        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier.fillMaxWidth().glass(shape = RoundedCornerShape(16.dp), tintAlpha = 0.05f, strokeAlpha = 0.16f)
                                     ) {
                                         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Icon(Icons.Filled.Cloud, contentDescription = null, tint = FtpAccent)
                                             Spacer(Modifier.width(8.dp))
                                             Column(Modifier.weight(1f)) {
-                                                Text(server.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(server.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text(
                                                     "${server.username}@${server.host}:${server.port} · ${server.filenameEncoding}",
                                                     color = FtpMuted,
@@ -202,13 +221,10 @@ fun FtpBrowserDialog(
                                     }
                                 }
                             }
-                            OutlinedButton(
-                                onClick = { editingServer = null; showServerForm = true },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = null)
+                            GlassPill(onClick = { editingServer = null; showServerForm = true }, modifier = Modifier.fillMaxWidth()) {
+                                Icon(Icons.Filled.Add, contentDescription = null, tint = FtpAccent, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("서버 추가")
+                                Text("서버 추가", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                         }
                     } else {
@@ -222,51 +238,119 @@ fun FtpBrowserDialog(
                                     Icon(Icons.Filled.Refresh, contentDescription = "새로고침", tint = FtpAccent)
                                 }
                             }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                GlassPill(
+                                    onClick = {
+                                        if (loading || prefetchJob?.isActive == true) return@GlassPill
+                                        val server = selectedServer ?: return@GlassPill
+                                        prefetchMessage = null
+                                        prefetchProgress = FtpPrefetchProgress(0, 0, 0, 0, "폴더 목록 확인 중")
+                                        val cancellation = AtomicBoolean(false)
+                                        prefetchCancellation = cancellation
+                                        val job = scope.launch {
+                                            try {
+                                                val password = withContext(Dispatchers.IO) { credentialStore.read(server.id) }
+                                                    ?: throw IOException("저장된 비밀번호를 찾지 못했습니다. 서버 설정을 확인해 주세요.")
+                                                val result = withContext(Dispatchers.IO) {
+                                                    ftpClient.prefetchFolder(server, password, currentPath,
+                                                        isCancelled = { cancellation.get() },
+                                                        onProgress = { progress -> prefetchProgress = progress }
+                                                    )
+                                                }
+                                                onPrefetchComplete(result.files)
+                                                prefetchMessage = "완료: ${result.files.size}개 오디오 파일을 앱 비공개 음악 폴더에 저장했습니다 (${formatFileSize(result.totalBytes)})."
+                                            } catch (error: CancellationException) {
+                                                prefetchMessage = "다운로드를 취소했습니다. 완료된 파일은 정리되었습니다."
+                                            } catch (error: IOException) {
+                                                prefetchMessage = if (cancellation.get()) "다운로드를 취소했습니다. 완료된 파일은 정리되었습니다." else "다운로드 실패: ${error.localizedMessage ?: "오류가 발생했습니다."}"
+                                            } catch (error: Exception) {
+                                                prefetchMessage = "다운로드 실패: ${error.localizedMessage ?: "오류가 발생했습니다."}"
+                                            } finally { prefetchProgress = null; prefetchJob = null; prefetchCancellation = null }
+                                        }
+                                        prefetchJob = job
+                                    },
+                                    emphasized = prefetchJob?.isActive == true
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Download,
+                                        contentDescription = null,
+                                        tint = if (prefetchJob?.isActive == true) FtpMuted else FtpAccent,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("현재 폴더 오프라인 저장", color = TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                }
+                                if (prefetchJob?.isActive == true) TextButton(onClick = { prefetchCancellation?.set(true); prefetchJob?.cancel() }) { Text("취소", color = Color(0xFFFF8A96)) }
+                            }
+                            prefetchProgress?.let { progress ->
+                                Column(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+                                    if (progress.totalBytes > 0L) {
+                                        ThinSeekBar(
+                                            fraction = (progress.completedBytes.toFloat() / progress.totalBytes.toFloat()).coerceIn(0f, 1f),
+                                            enabled = false,
+                                            accentStart = FtpAccent,
+                                            accentEnd = Color(0xFFA98BFF),
+                                            onScrub = {},
+                                            trackHeight = 3.dp,
+                                            thumbRadius = 3.dp
+                                        )
+                                    }
+                                    Text(
+                                        if (progress.totalFiles > 0) "다운로드 ${progress.completedFiles}/${progress.totalFiles} · ${formatFileSize(progress.completedBytes)} / ${formatFileSize(progress.totalBytes)} · ${progress.currentName}"
+                                        else "폴더 오디오 파일을 확인하고 있습니다…",
+                                        color = FtpMuted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            prefetchMessage?.let { Text(it, color = if (it.startsWith("다운로드 실패")) Color(0xFFFF8A96) else FtpMuted, fontSize = 11.sp, lineHeight = 16.sp) }
                             when {
                                 loading -> Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.Center) {
                                     CircularProgressIndicator(modifier = Modifier.size(28.dp), color = FtpAccent)
                                 }
                                 errorText != null -> Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-                                    Text(errorText.orEmpty(), color = Color(0xFFFFB6B6), fontSize = 12.sp)
-                                    TextButton(onClick = { refreshToken++ }) { Text("다시 시도") }
+                                    Text(errorText.orEmpty(), color = Color(0xFFFF8A96), fontSize = 12.sp, lineHeight = 17.sp)
+                                    TextButton(onClick = { refreshToken++ }) { Text("다시 시도", color = FtpAccent) }
                                 }
                                 entries.isEmpty() -> Text("이 폴더에는 표시할 오디오 파일이나 폴더가 없습니다.", color = FtpMuted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 14.dp))
-                                else -> LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                                else -> LazyColumn(modifier = Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     items(entries, key = { it.path }) { entry ->
                                         Row(
-                                            Modifier.fillMaxWidth().clickable {
-                                                if (entry.isDirectory) currentPath = entry.path
-                                                else {
-                                                    val server = selectedServer ?: return@clickable
-                                                    onPlayFile(server, entry)
-                                                    onDismiss()
+                                            Modifier.fillMaxWidth()
+                                                .glass(shape = RoundedCornerShape(12.dp), tintAlpha = 0.03f, strokeAlpha = 0.10f)
+                                                .clickable {
+                                                    if (entry.isDirectory) currentPath = entry.path
+                                                    else {
+                                                        val server = selectedServer ?: return@clickable
+                                                        onPlayFile(server, entry)
+                                                        onDismiss()
+                                                    }
                                                 }
-                                            }.padding(vertical = 10.dp, horizontal = 4.dp),
+                                                .padding(vertical = 9.dp, horizontal = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Icon(
                                                 if (entry.isDirectory) Icons.Filled.Folder else Icons.Filled.AudioFile,
                                                 contentDescription = if (entry.isDirectory) "폴더" else "오디오 파일",
-                                                tint = if (entry.isDirectory) FtpAccent else Color.White
+                                                tint = if (entry.isDirectory) FtpAccent else FtpMuted,
+                                                modifier = Modifier.size(17.dp)
                                             )
-                                            Spacer(Modifier.width(12.dp))
+                                            Spacer(Modifier.width(11.dp))
                                             Column(Modifier.weight(1f)) {
-                                                Text(entry.name, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(if (entry.isDirectory) "폴더" else formatFileSize(entry.sizeBytes), color = FtpMuted, fontSize = 11.sp)
+                                                Text(entry.name, color = TextPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(if (entry.isDirectory) "폴더" else formatFileSize(entry.sizeBytes), color = FtpMuted, fontSize = 10.5.sp)
                                             }
-                                            if (!entry.isDirectory) Text("재생", color = FtpAccent, fontSize = 12.sp)
+                                            if (!entry.isDirectory) Text("재생", color = FtpAccent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                         }
-                                        Divider(color = Color(0xB3162438))
                                     }
                                 }
                             }
                         }
                     }
                 },
-                confirmButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
+                confirmButton = { TextButton(onClick = onDismiss) { Text("닫기", color = FtpMuted) } },
                 dismissButton = {
                     if (selectedServer != null) {
-                        TextButton(onClick = { selectedServer = null }) { Text("서버 목록") }
+                        TextButton(onClick = { selectedServer = null }) { Text("서버 목록", color = FtpAccent) }
                     }
                 }
             )
@@ -294,8 +378,10 @@ private fun FtpServerFormDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xF00C1626),
-        title = { Text(if (server == null) "FTP/FTPS 서버 추가" else "FTP 서버 수정", color = Color.White) },
+        containerColor = GlassDialogBase,
+        shape = GlassDialogShape,
+        modifier = glassDialogModifier(),
+        title = { Text(if (server == null) "FTP/FTPS 서버 추가" else "FTP 서버 수정", color = TextPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
@@ -315,12 +401,12 @@ private fun FtpServerFormDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = useFtps, onCheckedChange = { useFtps = it })
                     Column {
-                        Text("FTPS/TLS 암호화 사용", color = Color.White, fontSize = 12.sp)
+                        Text("FTPS/TLS 암호화 사용", color = TextPrimary, fontSize = 12.sp)
                         Text("FTPS 서버만 켜세요 (21=명시적, 990=암시적).", color = FtpMuted, fontSize = 10.sp)
                     }
                 }
                 if (!useFtps) Text("일반 FTP는 로그인 정보가 네트워크에서 암호화되지 않습니다.", color = FtpMuted, fontSize = 10.sp)
-                Text("파일명 인코딩", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                Text("파일명 인코딩", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                 FtpEncodings.forEach { encoding ->
                     Row(
                         Modifier.fillMaxWidth().clickable { filenameEncoding = encoding }.padding(vertical = 1.dp),
@@ -339,7 +425,7 @@ private fun FtpServerFormDialog(
                     }
                 }
                 Text("한글 이름이 깨지면 CP949를 선택해 저장한 뒤 다시 탐색하세요. 목록과 경로·다운로드에 같은 인코딩을 적용합니다.", color = FtpMuted, fontSize = 10.sp)
-                saveError?.let { Text(it, color = Color(0xFFFFB6B6), fontSize = 11.sp) }
+                saveError?.let { Text(it, color = Color(0xFFFF8A96), fontSize = 11.sp) }
             }
         },
         confirmButton = {
@@ -357,9 +443,9 @@ private fun FtpServerFormDialog(
                     if (!onSave(updated, passwordUpdate)) saveError = "비밀번호를 저장하거나 기존 인증 정보를 읽지 못했습니다. 다시 시도해 주세요."
                 },
                 enabled = canSave
-            ) { Text(if (server == null) "저장 및 연결" else "저장") }
+            ) { Text(if (server == null) "저장 및 연결" else "저장", color = if (canSave) FtpAccent else FtpMuted) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소", color = FtpMuted) } }
     )
 }
 

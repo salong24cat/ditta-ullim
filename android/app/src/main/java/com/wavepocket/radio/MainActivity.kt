@@ -4,9 +4,11 @@ import android.Manifest
 import android.app.AlarmManager
 import android.app.TimePickerDialog
 import android.content.ComponentName
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.ClipData
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -142,6 +144,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -201,7 +205,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
 private enum class VisualTheme(val title: String, val subtitle: String) {
-    CLEAN("클린 뮤직", "차콜 · 글래스 · 미니멀"),
+    CLEAN("코스믹 에메랄드 글래스", "딥 스페이스 · 에메랄드 · 리퀴드 글래스"),
+    DEEP_VINYL("딥 바이닐", "레코드 그루브 · 웜 앰버 · 아날로그"),
+    OLED_PURE_DARK("OLED 퓨어 다크", "블랙 · 에메랄드 · 절전형"),
     SOFT_NEO("SOFT NEO", "CHARCOAL · LIME · PERIWINKLE"),
     MEMPHIS("MODERN MEMPHIS", "SHAPES · GRAPHIC · POP"),
     ARCADE("WINDOWS 95 × ARCADE", "PIXEL · RETRO · NEON")
@@ -221,7 +227,9 @@ private data class UiPalette(
 )
 
 private fun paletteFor(theme: VisualTheme): UiPalette = when (theme) {
-    VisualTheme.CLEAN -> UiPalette(theme, Color(0xFF06070C), Color(0xFF101322), Color(0xFF1B1F31), Color(0xFFA98BFF), Color(0xFF4FE3C1), Color(0xFFF777AE), Color(0xFFB8BAD0), Color(0xFFF6F4FF), Color(0xFF2B2F45))
+    VisualTheme.CLEAN -> UiPalette(theme, Color(0xFF06070C), Color(0xFF101322), Color(0xFF1B1F31), Color(0xFF2FE3B4), Color(0xFFA98BFF), Color(0xFFF777AE), Color(0xFFB8BAD0), Color(0xFFF6F4FF), Color(0xFF2B2F45))
+    VisualTheme.DEEP_VINYL -> UiPalette(theme, Color(0xFF100D0A), Color(0xFF1C1712), Color(0xFF292118), Color(0xFFE2A95F), Color(0xFFB96E4B), Color(0xFFF0D7A8), Color(0xFFB9AB98), Color(0xFFFFF6E8), Color(0xFF504337))
+    VisualTheme.OLED_PURE_DARK -> UiPalette(theme, Color(0xFF000000), Color(0xFF050807), Color(0xFF0B1110), Color(0xFF35E6B6), Color(0xFF49B8A0), Color(0xFF8EE7CB), Color(0xFF91A7A0), Color(0xFFF2FFF9), Color(0xFF18352D))
     VisualTheme.SOFT_NEO -> UiPalette(theme, Color(0xFF17191F), Color(0xFF252832), Color(0xFF343945), Color(0xFFC9F36A), Color(0xFFAFBCFF), Color(0xFFFFD45C), Color(0xFFAEB3BF), Color(0xFFF7F7F1), Color(0xFF4D5360))
     VisualTheme.MEMPHIS -> UiPalette(theme, Color(0xFF191922), Color(0xFF272738), Color(0xFF39394D), Color(0xFFFF6D72), Color(0xFFA9B4FF), Color(0xFFFFDE59), Color(0xFFB5B6C7), Color(0xFFFFFCF4), Color(0xFFFFDE59))
     VisualTheme.ARCADE -> UiPalette(theme, Color(0xFF071C24), Color(0xFF0D3540), Color(0xFF1A5360), Color(0xFFFF4FA3), Color(0xFF28D8D2), Color(0xFFF5EE58), Color(0xFFA9CDD0), Color(0xFFF4FCF7), Color(0xFF28D8D2))
@@ -243,10 +251,10 @@ internal val OutlineColor: Color @Composable get() = LocalThemePalette.current.o
 // ───────────────────────────── glass / cosmic design system ─────────────────────────────
 
 private val GlassBase = Color(0xFF0B0E18)
-private val GlassDialogBase = Color(0xEE0C0F1C)
-private val GlassDialogShape = RoundedCornerShape(26.dp)
+internal val GlassDialogBase = Color(0xEE0C0F1C)
+internal val GlassDialogShape = RoundedCornerShape(26.dp)
 
-private fun glassDialogModifier(): Modifier = Modifier.border(
+internal fun glassDialogModifier(): Modifier = Modifier.border(
     1.dp,
     Brush.linearGradient(
         0f to Color.White.copy(alpha = 0.26f),
@@ -274,9 +282,9 @@ private fun DrawScope.cosmicGlow(color: Color, center: Offset, radius: Float, al
 }
 
 /** Deep space + emerald sea gradient with a few faint stars, used as the app backdrop. */
-private fun Modifier.cosmicCanvas(): Modifier = drawWithCache {
+private fun Modifier.cosmicCanvas(reduceVisualWork: Boolean = false): Modifier = drawWithCache {
     val starField = java.util.Random(20261213L).let { random ->
-        List(58) { Triple(random.nextFloat(), random.nextFloat(), 0.5f + random.nextFloat() * 1.2f) }
+        List(if (reduceVisualWork) 0 else 58) { Triple(random.nextFloat(), random.nextFloat(), 0.5f + random.nextFloat() * 1.2f) }
     }
     onDrawBehind {
         drawRect(
@@ -289,10 +297,12 @@ private fun Modifier.cosmicCanvas(): Modifier = drawWithCache {
                 endY = size.height
             )
         )
-        cosmicGlow(CosmicViolet, Offset(size.width * 0.10f, size.height * 0.02f), size.width * 0.95f, 0.30f)
-        cosmicGlow(CosmicRose, Offset(size.width * 0.98f, size.height * 0.14f), size.width * 0.62f, 0.15f)
-        cosmicGlow(CosmicEmerald, Offset(size.width * 0.94f, size.height * 0.70f), size.width * 0.80f, 0.16f)
-        cosmicGlow(Color(0xFF2563EB), Offset(size.width * 0.02f, size.height * 0.94f), size.width * 0.72f, 0.17f)
+        if (!reduceVisualWork) {
+            cosmicGlow(CosmicViolet, Offset(size.width * 0.10f, size.height * 0.02f), size.width * 0.95f, 0.30f)
+            cosmicGlow(CosmicRose, Offset(size.width * 0.98f, size.height * 0.14f), size.width * 0.62f, 0.15f)
+            cosmicGlow(CosmicEmerald, Offset(size.width * 0.94f, size.height * 0.70f), size.width * 0.80f, 0.16f)
+            cosmicGlow(Color(0xFF2563EB), Offset(size.width * 0.02f, size.height * 0.94f), size.width * 0.72f, 0.17f)
+        }
         starField.forEach { (x, y, radius) ->
             drawCircle(Color.White.copy(alpha = 0.15f), radius, Offset(size.width * x, size.height * y))
         }
@@ -329,7 +339,7 @@ internal fun Modifier.glass(
 
 /** Hairline seek / volume bar with a white thumb, used instead of the chunky Material slider. */
 @Composable
-private fun ThinSeekBar(
+internal fun ThinSeekBar(
     fraction: Float,
     enabled: Boolean,
     accentStart: Color,
@@ -398,7 +408,7 @@ private fun ThinSeekBar(
 }
 
 @Composable
-private fun GlassPill(
+internal fun GlassPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     emphasized: Boolean = false,
@@ -902,10 +912,37 @@ private enum class Screen { RADIO, LIBRARY, SCHEDULE, SETTINGS }
 @Composable
 private fun WavePocketApp(activity: MainActivity, player: MediaController) {
     val context = LocalContext.current
+    var appIsForeground by remember {
+        mutableStateOf(activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> appIsForeground = true
+                Lifecycle.Event.ON_STOP -> appIsForeground = false
+                else -> Unit
+            }
+        }
+        activity.lifecycle.addObserver(observer)
+        onDispose { activity.lifecycle.removeObserver(observer) }
+    }
     val themePrefs = remember { context.getSharedPreferences("ui_theme", Context.MODE_PRIVATE) }
     var selectedTheme by remember {
         val stored = themePrefs.getString("selected", VisualTheme.CLEAN.name) ?: VisualTheme.CLEAN.name
         mutableStateOf(runCatching { VisualTheme.valueOf(stored) }.getOrDefault(VisualTheme.CLEAN))
+    }
+    val performancePrefs = remember { context.getSharedPreferences("visual_performance", Context.MODE_PRIVATE) }
+    var batterySaverEnabled by remember {
+        mutableStateOf(performancePrefs.getBoolean("battery_saver_enabled", false))
+    }
+    val visualPolicy = BatterySaverPolicy.evaluate(
+        settings = BatterySaverSettings(enabled = batterySaverEnabled),
+        isAppForeground = appIsForeground,
+        requestedWaveformRefreshHz = 10
+    )
+    fun setBatterySaverEnabled(enabled: Boolean) {
+        batterySaverEnabled = enabled
+        performancePrefs.edit().putBoolean("battery_saver_enabled", enabled).apply()
     }
     val palette = paletteFor(selectedTheme)
     fun selectTheme(theme: VisualTheme) {
@@ -926,8 +963,23 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
     val dataState = remember { mutableStateOf(storage.load()) }
     var data by dataState
     fun commit(next: AppData) {
-        data = next
-        storage.save(next)
+        data = storage.drainCompletedRecordings(next, persistState = true)
+    }
+
+    LaunchedEffect(appIsForeground) {
+        if (appIsForeground) dataState.value = storage.drainCompletedRecordings(dataState.value)
+    }
+    DisposableEffect(context, storage) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                dataState.value = storage.drainCompletedRecordings(dataState.value)
+            }
+        }
+        ContextCompat.registerReceiver(
+            context, receiver, IntentFilter(RecurringRecordingService.ACTION_RECORDING_REGISTERED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
 
     fun updateFlacInfo(uri: String, info: FlacStreamInfo) {
@@ -980,6 +1032,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
     var showTelegramDialog by remember { mutableStateOf(false) }
     var showNewPlaylist by remember { mutableStateOf(false) }
     var showStationPicker by remember { mutableStateOf(false) }
+    var showRecurringStationPicker by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(storage.recoveryWarning) {
         storage.recoveryWarning?.let { notice = it }
@@ -1022,6 +1075,11 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
 
     // ── 1.1 features: equalizer, speed / A-B loop, ambience, receipt, backup, tag repair ──
     val toolPrefs = remember { context.getSharedPreferences(PLAYBACK_TOOL_PREFS, Context.MODE_PRIVATE) }
+    val audioRoutePrefs = remember { context.getSharedPreferences(AudioRouteChangeReceiver.PREFS_NAME, Context.MODE_PRIVATE) }
+    var autoResumeOnAudioRoute by remember {
+        mutableStateOf(audioRoutePrefs.getBoolean(AudioRouteChangeReceiver.PREF_AUTO_RESUME_KEY, false))
+    }
+    var audioRoutePausedPlayback by remember { mutableStateOf(false) }
     var playbackSpeed by remember {
         mutableStateOf(normalizedPlaybackSpeed(runCatching { toolPrefs.getFloat(PLAYBACK_SPEED_KEY, 1f) }.getOrNull()))
     }
@@ -1048,7 +1106,42 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
     DisposableEffect(Unit) {
         onDispose { ambientEngine.release() }
     }
+    DisposableEffect(context, autoResumeOnAudioRoute) {
+        if (!autoResumeOnAudioRoute) return@DisposableEffect onDispose { }
+        val routeFilter = IntentFilter().apply {
+            addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            addAction(Intent.ACTION_HEADSET_PLUG)
+            addAction(android.bluetooth.BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+        }
+        val routeReceiver = AudioRouteChangeReceiver()
+        val commandReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context, intent: Intent?) {
+                when (intent?.getStringExtra(AudioRouteChangeReceiver.EXTRA_COMMAND)) {
+                    AudioRouteChangeReceiver.COMMAND_PLAY -> {
+                        if (audioRoutePausedPlayback && player.mediaItemCount > 0) player.play()
+                        audioRoutePausedPlayback = false
+                    }
+                    AudioRouteChangeReceiver.COMMAND_PAUSE -> if (player.isPlaying) {
+                        player.pause()
+                        audioRoutePausedPlayback = true
+                    }
+                }
+            }
+        }
+        ContextCompat.registerReceiver(context, routeReceiver, routeFilter, ContextCompat.RECEIVER_EXPORTED)
+        ContextCompat.registerReceiver(
+            context,
+            commandReceiver,
+            IntentFilter(AudioRouteChangeReceiver.ACTION_PLAYBACK_COMMAND),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose {
+            runCatching { context.unregisterReceiver(routeReceiver) }
+            runCatching { context.unregisterReceiver(commandReceiver) }
+        }
+    }
     val receiptStore = remember { ListeningReceiptStore(context) }
+    var listeningHistory by remember { mutableStateOf(receiptStore.entries()) }
     var receiptWriteJob by remember { mutableStateOf<Job?>(null) }
     val receiptTracker = remember {
         ListeningSessionTracker(
@@ -1058,6 +1151,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                 receiptWriteJob = scope.launch(Dispatchers.IO) {
                     previousWrite?.join()
                     receiptStore.record(entry, generation)
+                    withContext(Dispatchers.Main.immediate) { listeningHistory = receiptStore.entries() }
                 }
             },
             clock = System::currentTimeMillis
@@ -1463,6 +1557,61 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         }
     }
 
+    fun addTracksNext(tracks: List<LocalTrack>) {
+        if (tracks.isEmpty()) return
+        if (player.mediaItemCount == 0) {
+            playPlaylist(tracks)
+            return
+        }
+        scope.launch {
+            val currentItems = (0 until player.mediaItemCount).map(player::getMediaItemAt)
+            val currentIndex = player.currentMediaItemIndex
+            val currentId = currentItems.getOrNull(currentIndex)?.mediaId
+            val requestedTracks = tracks.distinctBy(LocalTrack::id).filterNot { it.id == currentId }
+            if (requestedTracks.isEmpty()) {
+                notice = "현재 재생 곡 외에 다음에 추가할 곡이 없습니다."
+                return@launch
+            }
+            val addedItems = linkedMapOf<String, MediaItem>()
+            var skipped = 0
+            requestedTracks.forEach { track ->
+                try {
+                    addedItems[track.id] = buildPlaybackItem(
+                        PlaybackRequest(track.uri, track.title, track.artist, mimeType = track.mimeType, trackId = track.id, fileName = track.fileName)
+                    )
+                } catch (failure: Exception) {
+                    if (failure is kotlinx.coroutines.CancellationException) throw failure
+                    skipped++
+                }
+            }
+            if (addedItems.isEmpty()) {
+                notice = "선택한 파일을 재생 대기열에 추가하지 못했습니다. 파일 접근 권한을 확인해 주세요."
+                return@launch
+            }
+            val initialItems = (0 until player.mediaItemCount).map(player::getMediaItemAt)
+            val initialIds = initialItems.map(MediaItem::mediaId)
+            val currentIndexNow = player.currentMediaItemIndex
+            val requestedIds = requestedTracks.map(LocalTrack::id).filter { it in addedItems }
+            val desiredIds = PlaybackQueueTransforms.addNext(initialIds, currentIndexNow, requestedIds)
+            val knownItems = linkedMapOf<String, MediaItem>()
+            initialItems.forEach { knownItems.putIfAbsent(it.mediaId, it) }
+            addedItems.forEach { (id, item) -> knownItems.putIfAbsent(id, item) }
+            desiredIds.forEachIndexed { targetIndex, id ->
+                val liveItems = (0 until player.mediaItemCount).map(player::getMediaItemAt)
+                val liveSourceIndex = (targetIndex until liveItems.size).firstOrNull { liveItems[it].mediaId == id }
+                if (liveSourceIndex != null) {
+                    if (liveSourceIndex != targetIndex) player.moveMediaItem(liveSourceIndex, targetIndex)
+                } else {
+                    knownItems[id]?.let { player.addMediaItem(targetIndex.coerceAtMost(player.mediaItemCount), it) }
+                }
+            }
+            if (activeStation == null) {
+                lastPlaylistTracks = desiredIds.mapNotNull { id -> dataState.value.tracks.firstOrNull { it.id == id } }
+            }
+            notice = "선택한 곡 ${requestedIds.size}개를 다음 재생 순서에 추가했습니다." + if (skipped > 0) " ${skipped}개는 파일에 접근할 수 없어 건너뛰었습니다." else ""
+        }
+    }
+
     fun requestLyrics() {
         val id = currentTrackId
         val track = id?.let { trackId -> dataState.value.tracks.firstOrNull { it.id == trackId } }
@@ -1476,7 +1625,8 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         lyricsResult = null
         scope.launch {
             val result = runCatching {
-                lyricsRepository.find(track.title, track.artist, track.album, playDurationMs)
+                withContext(Dispatchers.IO) { OfflineLyricsSources(context).find(track) }
+                    ?: lyricsRepository.find(track.title, track.artist, track.album, playDurationMs)
             }.getOrNull()
             if (currentTrackId == track.id && lyricsForTrackId == track.id) {
                 lyricsResult = result
@@ -2074,6 +2224,8 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             ),
             shapes = when (selectedTheme) {
                 VisualTheme.CLEAN -> Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(22.dp), large = RoundedCornerShape(30.dp))
+                VisualTheme.DEEP_VINYL -> Shapes(small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(26.dp))
+                VisualTheme.OLED_PURE_DARK -> Shapes(small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(20.dp), large = RoundedCornerShape(26.dp))
                 VisualTheme.SOFT_NEO -> Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(22.dp))
                 VisualTheme.MEMPHIS -> Shapes(small = RoundedCornerShape(4.dp), medium = RoundedCornerShape(12.dp), large = RoundedCornerShape(18.dp))
                 VisualTheme.ARCADE -> Shapes(small = RoundedCornerShape(0.dp), medium = RoundedCornerShape(3.dp), large = RoundedCornerShape(3.dp))
@@ -2081,7 +2233,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         ) {
         Scaffold(
             modifier = Modifier.fillMaxSize().then(
-                if (palette.theme == VisualTheme.CLEAN) Modifier.cosmicCanvas() else Modifier.background(palette.background)
+                if (palette.theme == VisualTheme.CLEAN) Modifier.cosmicCanvas(reduceVisualWork = visualPolicy.reduceBlur || visualPolicy.reduceFilmGrain) else Modifier.background(palette.background)
             ),
             containerColor = Color.Transparent,
             bottomBar = {
@@ -2256,6 +2408,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                 Screen.LIBRARY -> LibraryExperienceScreen(
                     modifier = Modifier.padding(insets),
                     data = data,
+                    listeningHistory = listeningHistory,
                     ftpServers = data.ftpServers,
                     selectedPlaylistId = selectedPlaylistId,
                     onSelectPlaylist = { selectedPlaylistId = it },
@@ -2304,6 +2457,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                         }
                     },
                     onPersistTracks = { added -> persistPickedTracks(added) },
+                    onAddTracksNext = ::addTracksNext,
                     onImportM3u = { result ->
                         val current = dataState.value
                         val tracks = current.tracks.toMutableList()
@@ -2348,13 +2502,20 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                         AlarmScheduler.cancel(context, item)
                         commit(data.copy(schedules = data.schedules - item))
                     },
-                    onPickStation = { showStationPicker = true }
+                    onPickStation = { showStationPicker = true },
+                    onPickRecurringStation = { showRecurringStationPicker = true },
+                    onDeleteRecurringRecording = { item ->
+                        RecurringRecordingAlarm.cancel(context, item)
+                        commit(data.copy(recurringRecordings = data.recurringRecordings - item))
+                    }
                 )
                 Screen.SETTINGS -> SettingsScreen(
                     modifier = Modifier.padding(insets),
                     data = data,
                     selectedTheme = selectedTheme,
                     onThemeChanged = ::selectTheme,
+                    batterySaverEnabled = batterySaverEnabled,
+                    onBatterySaverChanged = ::setBatterySaverEnabled,
                     onFadeChanged = { seconds -> commit(data.copy(fadeSeconds = seconds)) },
                     onRoutePicker = { notice = "기기별 출력은 Android의 미디어 출력 메뉴 또는 아래 출력 선택 버튼에서 고르세요." },
                     repairTags = repairTags,
@@ -2366,6 +2527,11 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                         notice = if (enabled) "한글 태그 자동 보정을 켰습니다." else "한글 태그 자동 보정을 껐습니다."
                     },
                     onOpenReceipt = { showReceipt = true },
+                    autoResumeOnAudioRoute = autoResumeOnAudioRoute,
+                    onAutoResumeOnAudioRouteChanged = { enabled ->
+                        autoResumeOnAudioRoute = enabled
+                        audioRoutePrefs.edit().putBoolean(AudioRouteChangeReceiver.PREF_AUTO_RESUME_KEY, enabled).apply()
+                    },
                     onExportBackup = { exportBackup.launch(backupFileName(System.currentTimeMillis())) },
                     onImportBackup = { importBackup.launch(arrayOf("application/json", "text/plain")) },
                     onExitApp = {
@@ -2399,6 +2565,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                 onFetchLyrics = ::requestLyrics,
                 isPlaying = isPlaying,
                 isCasting = isCasting,
+                visualPolicy = visualPolicy,
                 activeStation = activeStation,
                 playerError = playerError,
                 audioPipeline = audioPipelineSnapshot,
@@ -2408,6 +2575,16 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                 playDurationMs = playDurationMs,
                 queuePosition = queuePosition,
                 queueCount = queueCount,
+                queueEntries = (0 until player.mediaItemCount).map { index ->
+                    val item = player.getMediaItemAt(index)
+                    PlaybackQueueEntry(
+                        mediaId = item.mediaId,
+                        title = item.mediaMetadata.title?.toString()?.takeIf(String::isNotBlank) ?: item.mediaId,
+                        artist = item.mediaMetadata.artist?.toString().orEmpty(),
+                        isCurrent = index == player.currentMediaItemIndex
+                    )
+                },
+                queueCurrentIndex = player.currentMediaItemIndex,
                 currentTrack = data.tracks.firstOrNull { it.id == currentTrackId },
                 isFavorite = data.tracks.firstOrNull { it.id == currentTrackId }?.isFavorite == true,
                 isShuffleEnabled = isShuffleEnabled,
@@ -2543,7 +2720,18 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                     ambientLevels = ambientEngine.volumesSnapshot()
                     notice = "자연음을 모두 껐습니다."
                 },
-                onOpenReceipt = { showReceipt = true }
+                onOpenReceipt = { showReceipt = true },
+                onReorderQueue = { fromIndex, toIndex ->
+                    val originalOrder = (0 until player.mediaItemCount).map(Int::toString)
+                    if (PlaybackQueueTransforms.reorder(originalOrder, fromIndex, toIndex) != originalOrder) {
+                        player.moveMediaItem(fromIndex, toIndex)
+                        if (activeStation == null) {
+                            lastPlaylistTracks = (0 until player.mediaItemCount).map(player::getMediaItemAt)
+                                .mapNotNull { item -> dataState.value.tracks.firstOrNull { it.id == item.mediaId } }
+                        }
+                        notice = "재생 대기열 순서를 변경했습니다."
+                    }
+                }
             )
         }
     }
@@ -2636,6 +2824,21 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                 playMedia(ftpUri, title, server.name, mimeType = stored.mimeType, trackId = stored.id, fileName = entry.name)
                 notice = "FTP 파일을 내려받아 재생하는 중입니다."
             },
+            onPrefetchComplete = { files ->
+                val current = dataState.value
+                val knownUris = current.tracks.mapTo(HashSet()) { it.uri }
+                val imported = files.map { file ->
+                    LocalTrack(
+                        uri = Uri.fromFile(file).toString(),
+                        title = file.name.substringBeforeLast('.').ifBlank { file.name },
+                        artist = "FTP 오프라인",
+                        mimeType = audioMimeTypeForFileName(file.name),
+                        fileName = file.name
+                    )
+                }.filter { knownUris.add(it.uri) }
+                if (imported.isNotEmpty()) commit(current.copy(tracks = current.tracks + imported))
+                notice = "FTP 오프라인 음악 ${imported.size}개를 보관함에 추가했습니다."
+            },
             onDismiss = { showFtpBrowser = false }
         )
     }
@@ -2657,6 +2860,23 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                 commit(data.copy(playlists = data.playlists + playlist))
                 selectedPlaylistId = playlist.id
                 showNewPlaylist = false
+            }
+        )
+    }
+    if (showRecurringStationPicker) {
+        RecurringRecordingSheet(
+            stations = data.stations.filter { it.permissionConfirmed && (it.url.startsWith("http://", true) || it.url.startsWith("https://", true)) },
+            onDismiss = { showRecurringStationPicker = false },
+            onSchedule = { model ->
+                showRecurringStationPicker = false
+                val item = ScheduledRecording(recording = model)
+                try {
+                    RecurringRecordingAlarm.schedule(context, item)
+                    commit(dataState.value.copy(recurringRecordings = dataState.value.recurringRecordings + item))
+                    notice = "반복 예약 녹음을 저장했습니다. MP3 스트림만 지원합니다."
+                } catch (_: SecurityException) {
+                    notice = "알람 및 리마인더 권한이 없어 저장하지 않았습니다."
+                }
             }
         )
     }
@@ -2715,6 +2935,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             onClear = {
                 receiptTracker.flush()
                 receiptStore.clear()
+                listeningHistory = receiptStore.entries()
                 receiptTracker.update(
                     title = if (isPlaying) nowTitle else "",
                     artist = if (isPlaying) nowArtist else "",
@@ -2800,6 +3021,15 @@ private fun Modifier.filmGrain(): Modifier {
         onDrawBehind {
             when (palette.theme) {
                 VisualTheme.CLEAN -> Unit
+                VisualTheme.DEEP_VINYL -> {
+                    val center = Offset(size.width * 0.92f, size.height * 0.09f)
+                    var radius = size.minDimension * 0.22f
+                    while (radius > size.minDimension * 0.08f) {
+                        drawCircle(palette.secondary.copy(alpha = 0.055f), radius, center, style = Stroke(width = 1.dp.toPx()))
+                        radius -= 9.dp.toPx()
+                    }
+                }
+                VisualTheme.OLED_PURE_DARK -> Unit
                 VisualTheme.SOFT_NEO -> specks.forEach { (x, y, radius) ->
                     drawCircle(palette.text.copy(alpha = 0.035f), radius, Offset(x, y))
                 }
@@ -2860,6 +3090,7 @@ private fun FullPlayerView(
     onFetchLyrics: () -> Unit,
     isPlaying: Boolean,
     isCasting: Boolean,
+    visualPolicy: BatterySaverVisualPolicy,
     activeStation: Station?,
     playerError: String?,
     audioPipeline: AudioPipelineSnapshot,
@@ -2869,6 +3100,8 @@ private fun FullPlayerView(
     playDurationMs: Long,
     queuePosition: Int,
     queueCount: Int,
+    queueEntries: List<PlaybackQueueEntry>,
+    queueCurrentIndex: Int,
     currentTrack: LocalTrack?,
     isFavorite: Boolean,
     isShuffleEnabled: Boolean,
@@ -2905,7 +3138,8 @@ private fun FullPlayerView(
     onAmbientLayerChanged: (Int, Float) -> Unit,
     onAmbientMasterChanged: (Float) -> Unit,
     onAmbientStop: () -> Unit,
-    onOpenReceipt: () -> Unit
+    onOpenReceipt: () -> Unit,
+    onReorderQueue: (Int, Int) -> Unit
 ) {
     val palette = LocalThemePalette.current
     val clean = palette.theme == VisualTheme.CLEAN
@@ -2927,6 +3161,7 @@ private fun FullPlayerView(
     var showListeningAudio by rememberSaveable { mutableStateOf(false) }
     var showDrivingMode by rememberSaveable { mutableStateOf(false) }
     var showSegmentBookmarks by rememberSaveable { mutableStateOf(false) }
+    var showQueueDialog by rememberSaveable { mutableStateOf(false) }
     val ambientIsOn = ambientLevels.any { it > 0.001f }
     val queueText = when {
         queueCount > 0 && clean -> "대기열 $queuePosition / $queueCount"
@@ -2939,10 +3174,10 @@ private fun FullPlayerView(
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         BoxWithConstraints(
-            Modifier
-                .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(Color(0xFF0A0D16), Color(0xFF06070C), Color(0xFF0A1220))))
-                .cosmicCanvas()
+                Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(Color(0xFF0A0D16), Color(0xFF06070C), Color(0xFF0A1220))))
+                    .cosmicCanvas(reduceVisualWork = visualPolicy.reduceBlur || visualPolicy.reduceFilmGrain)
         ) {
             val artSize = minOf(maxWidth - 44.dp, maxHeight * 0.33f).coerceIn(120.dp, 320.dp)
             Column(
@@ -2977,6 +3212,7 @@ private fun FullPlayerView(
                         maxLines = 1,
                         modifier = Modifier
                             .glass(shape = RoundedCornerShape(50), tintAlpha = 0.10f, strokeAlpha = 0.20f)
+                            .clickable { showQueueDialog = true }
                             .padding(horizontal = 9.dp, vertical = 4.dp)
                     )
                     TapIcon(
@@ -2995,7 +3231,13 @@ private fun FullPlayerView(
                         .align(Alignment.CenterHorizontally)
                         .clip(RoundedCornerShape(24.dp))
                         .background(Brush.linearGradient(listOf(Color(0xFF1A1330), Color(0xFF0C1A28), Color(0xFF07201C))))
-                        .clickable { artworkMode = 1 },
+                        .albumArtGestures(
+                            onTap = { artworkMode = 1 },
+                            onDoubleTap = { if (currentTrack != null) onToggleFavorite() },
+                            onPrevious = onSkipPrevious,
+                            onNext = onSkipNext,
+                            onVolumeDelta = { delta -> onVolumeChange((outputVolume + delta).coerceIn(0f, 1f)) }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     when (artworkMode) {
@@ -3078,7 +3320,11 @@ private fun FullPlayerView(
                     }
                 }
 
-                LiveAudioWaveform(isPlaying = isPlaying, isCasting = isCasting)
+                LiveAudioWaveform(
+                    isPlaying = isPlaying,
+                    isCasting = isCasting,
+                    visualPolicy = visualPolicy
+                )
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -3725,6 +3971,14 @@ private fun FullPlayerView(
                     onDismiss = { showLyrics = false }
                 )
             }
+            if (showQueueDialog) {
+                PlaybackQueueDialog(
+                    entries = queueEntries,
+                    currentIndex = queueCurrentIndex,
+                    onMove = onReorderQueue,
+                    onDismiss = { showQueueDialog = false }
+                )
+            }
         }
     }
 }
@@ -4061,64 +4315,422 @@ private fun ScheduleScreen(
     data: AppData,
     onAddSchedule: (Station) -> Unit,
     onDeleteSchedule: (ScheduledPlay) -> Unit,
-    onPickStation: () -> Unit
+    onPickStation: () -> Unit,
+    onPickRecurringStation: () -> Unit,
+    onDeleteRecurringRecording: (ScheduledRecording) -> Unit
 ) {
+    val palette = LocalThemePalette.current
+    val clean = palette.theme == VisualTheme.CLEAN
+    val hasStation = data.stations.isNotEmpty()
+    val hasRecordableStation = data.stations.any { it.permissionConfirmed }
     Column(modifier.fillMaxSize().filmGrain().padding(horizontal = 18.dp)) {
-        val clean = LocalThemePalette.current.theme == VisualTheme.CLEAN
         Text(if (clean) "자동 재생" else "SCHEDULE", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = if (clean) 0.sp else 1.3.sp, modifier = Modifier.padding(top = 14.dp))
-        Text("예약 재생", color = TextPrimary, fontSize = 27.sp, fontWeight = FontWeight.Bold, fontFamily = ThemeDisplayFont)
-        Text("선택한 시각에 방송을 자동 재생합니다. Android 12 이상에서는 알람 권한이 필요합니다.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
-        GlassPill(
-            onClick = { if (data.stations.isNotEmpty()) onPickStation() },
-            modifier = Modifier.fillMaxWidth(),
-            emphasized = data.stations.isNotEmpty()
-        ) {
-            Icon(
-                Icons.Filled.Add,
-                contentDescription = null,
-                tint = if (data.stations.isNotEmpty()) Color(0xFF06070C) else Muted,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "방송 예약 추가",
-                color = if (data.stations.isNotEmpty()) Color(0xFF06070C) else Muted,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-        if (data.stations.isEmpty()) {
-            Text("예약할 방송국이 없습니다. 라디오 탭에서 사용 허가를 확인한 방송을 추가하세요.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 14.dp))
-        }
-        Spacer(Modifier.height(14.dp))
-        if (data.schedules.isEmpty()) {
-            Column(Modifier.fillMaxWidth().glass(shape = RoundedCornerShape(22.dp)).padding(18.dp)) {
-                Text("등록된 예약이 없습니다.", color = Muted)
+        Text("예약", color = TextPrimary, fontSize = 27.sp, fontWeight = FontWeight.Bold, fontFamily = ThemeDisplayFont)
+        Text(
+            "정한 시각에 방송을 자동 재생하거나 매주 녹음합니다. Android 12 이상에서는 알람 권한이 필요합니다.",
+            color = Muted,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassPill(onClick = { if (hasStation) onPickStation() }, modifier = Modifier.weight(1f), emphasized = hasStation) {
+                Icon(
+                    Icons.Filled.Alarm,
+                    contentDescription = null,
+                    tint = if (hasStation) Color(0xFF06070C) else Muted,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("방송 예약", color = if (hasStation) Color(0xFF06070C) else Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassPill(onClick = onPickRecurringStation, modifier = Modifier.weight(1f), emphasized = hasRecordableStation) {
+                Icon(
+                    Icons.Filled.Mic,
+                    contentDescription = null,
+                    tint = if (hasRecordableStation) Color(0xFF06070C) else Muted,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("매주 녹음", color = if (hasRecordableStation) Color(0xFF06070C) else Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        }
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)
+        ) {
+            item { SheetSectionLabel("매주 예약 녹음") }
+            if (data.stations.isEmpty()) {
+                item { ScheduleHintRow("예약할 방송국이 없습니다", "라디오 탭에서 사용 허가를 확인한 방송을 먼저 추가하세요.") }
+            } else if (!hasRecordableStation) {
+                item { ScheduleHintRow("예약 녹음할 방송국이 없습니다", "사용 허가를 확인한 방송국만 매주 녹음할 수 있어요.") }
+            }
+            if (data.recurringRecordings.isEmpty()) {
+                item { ScheduleHintRow("등록된 반복 녹음이 없습니다", "상단 '매주 녹음'에서 요일·시각·녹음 시간을 한 번에 정할 수 있어요.") }
+            } else {
+                items(data.recurringRecordings, key = { it.id }) { item ->
+                    RecurringRecordingRow(item, onDelete = { onDeleteRecurringRecording(item) })
+                }
+            }
+            item { SheetSectionLabel("예약 재생") }
+            if (data.schedules.isEmpty()) {
+                item { ScheduleHintRow("등록된 예약이 없습니다", "상단 '방송 예약'으로 원하는 시각에 자동 재생할 수 있어요.") }
+            } else {
                 items(data.schedules.sortedBy { it.atMillis }, key = { it.id }) { item ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .glass(shape = RoundedCornerShape(20.dp), tintAlpha = 0.05f, strokeAlpha = 0.16f)
-                            .padding(start = 15.dp, top = 12.dp, bottom = 12.dp, end = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Filled.Alarm, contentDescription = null, tint = Accent, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(item.stationName, color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                            Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.KOREA).format(Date(item.atMillis)), color = Muted, fontSize = 12.sp)
-                        }
-                        IconButton(onClick = { onDeleteSchedule(item) }) { Icon(Icons.Filled.Delete, contentDescription = "예약 삭제", tint = Muted) }
-                    }
+                    ScheduledPlayRow(item) { onDeleteSchedule(item) }
                 }
             }
         }
     }
-    // The station picker is owned by the app root so the selected station remains available to the alarm creator.
-    if (data.schedules.isEmpty() && data.stations.isEmpty()) Unit
+}
+
+/** 반복 예약 녹음 한 건. 시각·요일·길이를 한 줄 설명으로 보여 주고 삭제만 남긴다. */
+@Composable
+private fun RecurringRecordingRow(item: ScheduledRecording, onDelete: () -> Unit) {
+    val palette = LocalThemePalette.current
+    val dayLabels = listOf("일", "월", "화", "수", "목", "금", "토")
+    val recording = item.recording
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .glass(shape = RoundedCornerShape(18.dp), tint = palette.accent, tintAlpha = 0.07f, strokeAlpha = 0.20f)
+            .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(34.dp)
+                .background(
+                    Brush.linearGradient(listOf(palette.accent.copy(alpha = 0.28f), palette.secondary.copy(alpha = 0.18f))),
+                    RoundedCornerShape(11.dp)
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(11.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Filled.Mic, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp))
+        }
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                recording.stationName,
+                color = TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                "매주 ${recording.daysOfWeek.sorted().joinToString("") { dayLabels[it - 1] }} · " +
+                    String.format(Locale.US, "%02d:%02d", recording.startHour, recording.startMinute) +
+                    " · ${recording.durationMinutes}분 · MP3" +
+                    if (recording.stopAfterCompletion) " · 녹음 후 정지" else "",
+                color = Muted,
+                fontSize = 10.5.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(onClick = onDelete, modifier = Modifier.size(38.dp)) {
+            Icon(Icons.Filled.Delete, contentDescription = "반복 녹음 삭제", tint = Muted, modifier = Modifier.size(17.dp))
+        }
+    }
+}
+
+/** 예약 재생 한 건. 반복 녹음 카드와 같은 질감·간격을 쓴다. */
+@Composable
+private fun ScheduledPlayRow(item: ScheduledPlay, onDelete: () -> Unit) {
+    val palette = LocalThemePalette.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .glass(shape = RoundedCornerShape(18.dp), tintAlpha = 0.05f, strokeAlpha = 0.16f)
+            .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(34.dp)
+                .background(
+                    Brush.linearGradient(listOf(palette.secondary.copy(alpha = 0.24f), palette.accent.copy(alpha = 0.14f))),
+                    RoundedCornerShape(11.dp)
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(11.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Filled.Alarm, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(16.dp))
+        }
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Text(item.stationName, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.KOREA).format(Date(item.atMillis)),
+                color = Muted,
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(onClick = onDelete, modifier = Modifier.size(38.dp)) {
+            Icon(Icons.Filled.Delete, contentDescription = "예약 삭제", tint = Muted, modifier = Modifier.size(17.dp))
+        }
+    }
+}
+
+@Composable
+private fun ScheduleHintRow(title: String, body: String) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .glass(shape = RoundedCornerShape(16.dp), tintAlpha = 0.04f, strokeAlpha = 0.12f)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Text(title, color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+        Text(body, color = Muted, fontSize = 10.5.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 3.dp))
+    }
+}
+
+/**
+ * 매주 예약 녹음 설정 시트. 예전에는 요일(시스템 다중 선택)·시각·녹음 시간(시스템 입력) 창을
+ * 세 번 거쳐야 했지만, 방송국·요일·시각·길이·슬립을 한 시트에서 정하고 한 번에 저장한다.
+ * 저장 동작(RecurringRecordingAlarm.schedule → commit)은 예전과 같다.
+ */
+@Composable
+private fun RecurringRecordingSheet(
+    stations: List<Station>,
+    onDismiss: () -> Unit,
+    onSchedule: (RecurringRecording) -> Unit
+) {
+    val palette = LocalThemePalette.current
+    val context = LocalContext.current
+    val dayLabels = listOf("일", "월", "화", "수", "목", "금", "토")
+    var stationId by remember(stations) { mutableStateOf(stations.firstOrNull()?.id) }
+    var selectedDays by remember {
+        mutableStateOf(setOf(Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY, Calendar.THURSDAY, Calendar.FRIDAY))
+    }
+    var startHour by remember { mutableStateOf(7) }
+    var startMinute by remember { mutableStateOf(0) }
+    var durationMinutes by remember { mutableStateOf(60) }
+    var sleepAfter by remember { mutableStateOf(false) }
+    val station = stations.firstOrNull { it.id == stationId }
+    val canSave = station != null && selectedDays.isNotEmpty()
+    GlassSheet(onDismiss = onDismiss) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("매주 예약 녹음", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "정한 요일과 시각에 방송을 MP3로 녹음해 내 음악에 담습니다",
+                    color = Muted,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+            Icon(Icons.Filled.Mic, contentDescription = null, tint = palette.accent, modifier = Modifier.size(20.dp))
+        }
+
+        if (stations.isEmpty()) {
+            SheetSectionLabel("방송국")
+            Text(
+                "사용 허가를 확인한 방송국이 없습니다. 라디오 탭에서 방송을 먼저 추가해 주세요.",
+                color = Muted,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("닫기", color = Muted) }
+        } else {
+            SheetSectionLabel("방송국 · ${stations.size}")
+            Column(Modifier.fillMaxWidth().heightIn(max = 176.dp).verticalScroll(rememberScrollState())) {
+                stations.forEach { option ->
+                    val selected = option.id == stationId
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                            .glass(
+                                shape = RoundedCornerShape(16.dp),
+                                tint = if (selected) palette.accent else Color.White,
+                                tintAlpha = if (selected) 0.12f else 0.04f,
+                                strokeAlpha = if (selected) 0.30f else 0.14f
+                            )
+                            .clickable { stationId = option.id }
+                            .padding(horizontal = 13.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Radio, contentDescription = null, tint = if (selected) palette.accent else Muted, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            option.name,
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = "선택됨", tint = palette.accent, modifier = Modifier.size(17.dp))
+                    }
+                }
+            }
+
+            SheetSectionLabel("요일")
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                dayLabels.forEachIndexed { index, label ->
+                    val day = index + 1
+                    val selected = day in selectedDays
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .glass(
+                                shape = RoundedCornerShape(12.dp),
+                                tint = if (selected) palette.accent else Color.White,
+                                tintAlpha = if (selected) 0.16f else 0.04f,
+                                strokeAlpha = if (selected) 0.34f else 0.12f
+                            )
+                            .clickable { selectedDays = if (selected) selectedDays - day else selectedDays + day }
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(label, color = if (selected) palette.accent else Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            SheetSectionLabel("시작 시각")
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .glass(shape = RoundedCornerShape(16.dp), tintAlpha = 0.05f, strokeAlpha = 0.16f)
+                    .clickable {
+                        TimePickerDialog(
+                            context,
+                            { _, hour, minute -> startHour = hour; startMinute = minute },
+                            startHour,
+                            startMinute,
+                            false
+                        ).show()
+                    }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.Alarm, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    if (selectedDays.isEmpty()) "요일을 먼저 고르세요"
+                    else "매주 " + selectedDays.sorted().joinToString("") { dayLabels[it - 1] },
+                    color = Muted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    String.format(Locale.US, "%02d:%02d", startHour, startMinute),
+                    color = TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = ThemeMonoFont
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("변경", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+
+            SheetSectionLabel("녹음 시간 · ${durationMinutes}분")
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(30, 60, 90, 120).forEach { preset ->
+                    val selected = durationMinutes == preset
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .glass(
+                                shape = RoundedCornerShape(12.dp),
+                                tint = if (selected) palette.secondary else Color.White,
+                                tintAlpha = if (selected) 0.14f else 0.04f,
+                                strokeAlpha = if (selected) 0.30f else 0.12f
+                            )
+                            .clickable { durationMinutes = preset }
+                            .padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "${preset}분",
+                            color = if (selected) palette.secondary else Muted,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            Slider(
+                value = durationMinutes.toFloat(),
+                onValueChange = { durationMinutes = it.roundToInt().coerceIn(1, RecurringRecording.MAX_DURATION_MINUTES) },
+                valueRange = 1f..RecurringRecording.MAX_DURATION_MINUTES.toFloat(),
+                modifier = Modifier.padding(top = 2.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = palette.accent,
+                    activeTrackColor = palette.accent,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.12f)
+                )
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("1분", color = Muted, fontSize = 9.sp)
+                Text("6시간 (Android 백그라운드 한도)", color = Muted, fontSize = 9.sp)
+            }
+
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+                    .glass(shape = RoundedCornerShape(16.dp), tintAlpha = 0.05f, strokeAlpha = 0.16f)
+                    .padding(horizontal = 13.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("녹음이 끝나면 재생 정지", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text("예약 녹음 뒤 방송을 멈춰 데이터를 아낍니다", color = Muted, fontSize = 10.sp)
+                }
+                Switch(checked = sleepAfter, onCheckedChange = { sleepAfter = it })
+            }
+
+            GlassPill(
+                onClick = {
+                    val target = station
+                    if (target != null && selectedDays.isNotEmpty()) {
+                        onSchedule(
+                            RecurringRecording(
+                                target.id,
+                                target.name,
+                                selectedDays,
+                                startHour,
+                                startMinute,
+                                durationMinutes,
+                                sleepAfter
+                            )
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                emphasized = canSave
+            ) {
+                Text(
+                    if (canSave) "매주 예약 녹음 저장" else "방송국과 요일을 먼저 고르세요",
+                    color = if (canSave) Color(0xFF06070C) else Muted,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+            Text(
+                "MP3 스트림만 녹음됩니다. Android 15에서는 하루 6시간까지 백그라운드 녹음이 허용됩니다.",
+                color = Muted,
+                fontSize = 10.sp,
+                lineHeight = 15.sp,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("닫기", color = Muted) }
+        }
+    }
 }
 
 @Composable
@@ -4181,13 +4793,17 @@ private fun SettingsScreen(
     data: AppData,
     selectedTheme: VisualTheme,
     onThemeChanged: (VisualTheme) -> Unit,
+    batterySaverEnabled: Boolean,
+    onBatterySaverChanged: (Boolean) -> Unit,
     onFadeChanged: (Int) -> Unit,
     onRoutePicker: () -> Unit,
     repairTags: Boolean,
     eqSupported: Boolean,
     isRecording: Boolean,
+    autoResumeOnAudioRoute: Boolean,
     onRepairTagsChanged: (Boolean) -> Unit,
     onOpenReceipt: () -> Unit,
+    onAutoResumeOnAudioRouteChanged: (Boolean) -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onExitApp: () -> Unit
@@ -4217,6 +4833,13 @@ private fun SettingsScreen(
                 VisualTheme.values().forEach { theme ->
                     ThemeOptionRow(theme = theme, selected = theme == selectedTheme, onClick = { onThemeChanged(theme) })
                 }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        Text("저전력 시각 모드", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text("배경 글로우·별과 파형 갱신을 줄입니다. 오디오 품질은 바꾸지 않습니다.", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                    }
+                    Switch(checked = batterySaverEnabled, onCheckedChange = onBatterySaverChanged)
+                }
                 Divider(color = if (clean) Color.White.copy(alpha = 0.1f) else OutlineColor)
                 Text(if (clean) "전환 페이드 · ${data.fadeSeconds}초" else "CROSSFADE · ${data.fadeSeconds}s", color = TextPrimary, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Slider(
@@ -4239,6 +4862,13 @@ private fun SettingsScreen(
                     Spacer(Modifier.width(10.dp))
                     Text("출력 장치 선택", color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     TextButton(onClick = onRoutePicker) { Text("도움말", maxLines = 1) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        Text("이어폰 연결 시 재생 재개", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text("연결 해제 시 일시정지 · 기본 꺼짐", color = Muted, fontSize = 11.sp)
+                    }
+                    Switch(checked = autoResumeOnAudioRoute, onCheckedChange = onAutoResumeOnAudioRouteChanged)
                 }
                 Divider(color = if (clean) Color.White.copy(alpha = 0.1f) else OutlineColor)
                 Text(if (clean) "지원 형식 및 기능" else "SUPPORTED AUDIO", color = TextPrimary, fontWeight = FontWeight.Bold)

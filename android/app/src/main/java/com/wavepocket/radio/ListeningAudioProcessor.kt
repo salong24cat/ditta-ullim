@@ -18,6 +18,7 @@ internal object ListeningAudioSettings {
     @Volatile var levels = FloatArray(32)
     @Volatile var pcmAvailable = false
     @Volatile var audioSessionId = 0
+    @Volatile var captureWaveform = false
 
     fun load(context: Context) {
         val prefs = context.getSharedPreferences("listening_audio", Context.MODE_PRIVATE)
@@ -53,19 +54,22 @@ internal class ListeningAudioProcessor : BaseAudioProcessor() {
             output.flip()
             return
         }
+        val normalize = ListeningAudioSettings.normalize
         var energy = 0.0
-        val initial = inputBuffer.position()
-        for (i in 0 until frames * channels) {
-            val sample = inputBuffer.getShort(initial + i * 2).toDouble() / 32768.0
-            energy += sample * sample
+        if (normalize) {
+            val initial = inputBuffer.position()
+            for (i in 0 until frames * channels) {
+                val sample = inputBuffer.getShort(initial + i * 2).toDouble() / 32768.0
+                energy += sample * sample
+            }
         }
-        val rms = sqrt(energy / (frames * channels)).toFloat()
-        val target = normalizedGainTarget(rms, ListeningAudioSettings.normalize)
+        val rms = if (normalize) sqrt(energy / (frames * channels)).toFloat() else 0f
+        val target = normalizedGainTarget(rms, normalize)
         // Approximately half a second of smoothing; avoids rapid jumps in level.
         val smoothing = (frames.toFloat() / (inputAudioFormat.sampleRate.coerceAtLeast(1) * 0.5f)).coerceIn(0f, 1f)
         gain += (target - gain) * smoothing
         val (leftGain, rightGain) = stereoBalanceGains(ListeningAudioSettings.balance)
-        val bars = FloatArray(32)
+        val bars = if (ListeningAudioSettings.captureWaveform) FloatArray(32) else null
         val samples = IntArray(channels)
         repeat(frames) { frame ->
             for (channel in 0 until channels) samples[channel] = inputBuffer.short.toInt()
@@ -78,12 +82,14 @@ internal class ListeningAudioProcessor : BaseAudioProcessor() {
                 val channelGain = when (channel) { 0 -> leftGain; 1 -> rightGain; else -> 1f }
                 val adjusted = (samples[channel] * gain * channelGain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                 output.putShort(adjusted.toShort())
-                val index = (frame.toLong() * bars.size / frames).toInt().coerceAtMost(bars.lastIndex)
-                bars[index] = maxOf(bars[index], abs(adjusted.toFloat()) / 32768f)
+                if (bars != null) {
+                    val index = (frame.toLong() * bars.size / frames).toInt().coerceAtMost(bars.lastIndex)
+                    bars[index] = maxOf(bars[index], abs(adjusted.toFloat()) / 32768f)
+                }
             }
         }
         if (inputBuffer.hasRemaining()) output.put(inputBuffer)
-        ListeningAudioSettings.levels = bars
+        if (bars != null) ListeningAudioSettings.levels = bars
         output.flip()
     }
 

@@ -60,12 +60,18 @@ data class ScheduledPlay(
     val atMillis: Long
 )
 
+data class ScheduledRecording(
+    val id: String = UUID.randomUUID().toString(),
+    val recording: RecurringRecording
+)
+
 data class AppData(
     val stations: List<Station> = emptyList(),
     val ftpServers: List<FtpServer> = emptyList(),
     val tracks: List<LocalTrack> = emptyList(),
     val playlists: List<Playlist> = listOf(Playlist(name = "내 플레이리스트")),
     val schedules: List<ScheduledPlay> = emptyList(),
+    val recurringRecordings: List<ScheduledRecording> = emptyList(),
     val fadeSeconds: Int = 3
 )
 
@@ -151,17 +157,82 @@ class AppStorage(context: Context) {
                 atMillis = item.optLong("atMillis")
             )
         }
+        val recurringRecordings = root.optJSONArray("recurringRecordings").asList { item ->
+            val days = item.optJSONArray("daysOfWeek").let { array ->
+                buildSet { if (array != null) for (index in 0 until array.length()) add(array.optInt(index)) }
+            }
+            ScheduledRecording(
+                id = item.optString("id", UUID.randomUUID().toString()),
+                recording = RecurringRecording(
+                    stationId = item.optString("stationId"), stationName = item.optString("stationName"),
+                    daysOfWeek = days, startHour = item.optInt("startHour"), startMinute = item.optInt("startMinute"),
+                    durationMinutes = item.optInt("durationMinutes"), stopAfterCompletion = item.optBoolean("stopAfterCompletion", false)
+                )
+            )
+        }
         AppData(
             stations = stations,
             ftpServers = ftpServers,
             tracks = tracks,
             playlists = playlists,
             schedules = schedules,
+            recurringRecordings = recurringRecordings,
             fadeSeconds = root.optInt("fadeSeconds", 3).coerceIn(0, 10)
         )
     }.getOrNull()
 
     fun save(data: AppData) {
+        synchronized(AppStorageSync.lock) {
+            saveLocked(mergeCompletedRecordingTracks(data, readCompletedTracksLocked()))
+            // The state is durably saved before the inbox is acknowledged. A crash before this
+            // commit leaves the inbox intact; a crash after it leaves the track in state.
+            prefs.edit().remove(KEY_COMPLETED_RECORDINGS).commit()
+        }
+    }
+
+    fun enqueueCompletedRecording(track: LocalTrack) {
+        synchronized(AppStorageSync.lock) {
+            val tracks = readCompletedTracksLocked().associateBy { it.id }.toMutableMap()
+            tracks.putIfAbsent(track.id, track)
+            check(prefs.edit().putString(KEY_COMPLETED_RECORDINGS, encodeCompletedTracks(tracks.values)).commit()) {
+                "Could not durably queue completed recording"
+            }
+        }
+    }
+
+    /** Merge and acknowledge pending recordings; persist every explicit app state commit. */
+    fun drainCompletedRecordings(data: AppData, persistState: Boolean = false): AppData = synchronized(AppStorageSync.lock) {
+        val merged = mergeCompletedRecordingTracks(data, readCompletedTracksLocked())
+        if (persistState || merged != data) saveLocked(merged)
+        check(prefs.edit().remove(KEY_COMPLETED_RECORDINGS).commit()) {
+            "Could not acknowledge completed recordings"
+        }
+        merged
+    }
+
+    private fun readCompletedTracksLocked(): List<LocalTrack> = runCatching {
+        val array = JSONArray(prefs.getString(KEY_COMPLETED_RECORDINGS, "[]") ?: "[]")
+        buildList {
+            for (i in 0 until array.length()) {
+                array.optJSONObject(i)?.let { item ->
+                    add(LocalTrack(
+                        id = item.optString("id"), uri = item.optString("uri"),
+                        title = item.optString("title"), artist = item.optString("artist"),
+                        album = item.optString("album"), mimeType = item.optString("mimeType").takeIf(String::isNotBlank),
+                        fileName = item.optString("fileName")
+                    ))
+                }
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    private fun encodeCompletedTracks(tracks: Collection<LocalTrack>): String = JSONArray().apply {
+        tracks.forEach { put(JSONObject().put("id", it.id).put("uri", it.uri).put("title", it.title)
+            .put("artist", it.artist).put("album", it.album).put("mimeType", it.mimeType ?: "")
+            .put("fileName", it.fileName)) }
+    }.toString()
+
+    private fun saveLocked(data: AppData) {
         val previousRaw = runCatching { prefs.getString("state", null) }.getOrNull()
         val previousIsValid = previousRaw?.let(::decodeState) != null
         val backupRaw = runCatching { prefs.getString("state_backup", null) }.getOrNull()
@@ -235,6 +306,16 @@ class AppStorage(context: Context) {
                 )
             }
         }
+        val recurringRecordings = JSONArray().apply {
+            data.recurringRecordings.forEach { item ->
+                put(JSONObject().put("id", item.id).put("stationId", item.recording.stationId)
+                    .put("stationName", item.recording.stationName)
+                    .put("daysOfWeek", JSONArray().apply { item.recording.daysOfWeek.sorted().forEach { put(it) } })
+                    .put("startHour", item.recording.startHour).put("startMinute", item.recording.startMinute)
+                    .put("durationMinutes", item.recording.durationMinutes)
+                    .put("stopAfterCompletion", item.recording.stopAfterCompletion))
+            }
+        }
         val root = JSONObject()
             .put("schemaVersion", 1)
             .put("stations", stations)
@@ -242,6 +323,7 @@ class AppStorage(context: Context) {
             .put("tracks", tracks)
             .put("playlists", playlists)
             .put("schedules", schedules)
+            .put("recurringRecordings", recurringRecordings)
             .put("fadeSeconds", data.fadeSeconds)
         val editor = prefs.edit()
         if (previousIsValid && previousRaw != null) {
@@ -250,8 +332,21 @@ class AppStorage(context: Context) {
             validBackup?.let { editor.putString("state_backup", it) }
         }
         corruptToPreserve?.let { editor.putString("state_corrupt", it) }
-        editor.putString("state", root.toString()).apply()
+        check(editor.putString("state", root.toString()).commit()) { "Could not save app data" }
     }
+
+    companion object {
+        private const val KEY_COMPLETED_RECORDINGS = "completed_recordings_inbox"
+    }
+}
+
+internal object AppStorageSync { val lock = Any() }
+
+internal fun mergeCompletedRecordingTracks(data: AppData, pending: List<LocalTrack>): AppData {
+    if (pending.isEmpty()) return data
+    val knownUris = data.tracks.mapTo(HashSet()) { it.uri }
+    val additions = pending.filter { it.uri !in knownUris }.distinctBy { it.uri }
+    return if (additions.isEmpty()) data else data.copy(tracks = data.tracks + additions)
 }
 
 private inline fun <T> JSONArray?.asList(block: (JSONObject) -> T): List<T> {
@@ -312,7 +407,7 @@ object AlarmScheduler {
 class ScheduleBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        if (action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED)) return
+        if (action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED)) return
         val pending = goAsync()
         thread(name = "wavepocket-schedule-restore", isDaemon = true) {
             try {

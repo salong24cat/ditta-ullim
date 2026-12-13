@@ -56,7 +56,7 @@ internal fun LyricsDialog(
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp)
                 .glass(shape = RoundedCornerShape(26.dp), tintAlpha = 0.10f, strokeAlpha = 0.30f)
-                .heightIn(max = 600.dp)
+                .heightIn(max = 560.dp)
                 .padding(18.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -85,7 +85,7 @@ internal fun LyricsDialog(
                 }
                 timedLines.isNotEmpty() -> LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 440.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 400.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     itemsIndexed(timedLines) { index, line ->
@@ -99,7 +99,7 @@ internal fun LyricsDialog(
                         )
                     }
                 }
-                else -> LazyColumn(Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 440.dp)) {
+                else -> LazyColumn(Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 400.dp)) {
                     itemsIndexed(lyrics.plainLyrics.lines()) { _, line ->
                         Text(line.ifBlank { " " }, color = TextPrimary.copy(alpha = 0.88f), fontSize = 14.sp, lineHeight = 22.sp)
                     }

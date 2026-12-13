@@ -37,6 +37,28 @@ class LibrarySearchTest {
     }
 
     @Test
+    fun stationGenreCountryFiltersCombineWithSearchAndIgnoreCase() {
+        val stations = listOf(
+            Station(id = "a", name = "Jazz One", url = "https://a", genre = "Jazz", country = "US"),
+            Station(id = "b", name = "Jazz Two", url = "https://b", genre = "Jazz", country = "KR"),
+            Station(id = "c", name = "Pop", url = "https://c", genre = "Pop", country = "US")
+        )
+        assertEquals("b", filterStations(stations, query = "jazz", genre = "JAZZ", country = "kr").single().id)
+        assertEquals(listOf("a", "b"), filterStations(stations, genre = "Jazz").map { it.id })
+        assertEquals(stations, filterStations(stations))
+    }
+
+    @Test
+    fun stationThumbnailReferenceAllowsOnlyHttpsWithoutEmbeddedCredentials() {
+        assertTrue(isSafeStationThumbnailReference(""))
+        assertTrue(isSafeStationThumbnailReference(" https://images.example/radio.jpg "))
+        assertFalse(isSafeStationThumbnailReference("http://images.example/radio.jpg"))
+        assertFalse(isSafeStationThumbnailReference("content://provider/image/1"))
+        assertFalse(isSafeStationThumbnailReference("https://user:pass@images.example/image.jpg"))
+        assertFalse(isSafeStationThumbnailReference("not a url"))
+    }
+
+    @Test
     fun favoriteToggleChangesOnlyTheTargetTrackAndCanBeReversed() {
         val once = toggleTrackFavorite(tracks, "one")
         assertTrue(once.first().isFavorite)

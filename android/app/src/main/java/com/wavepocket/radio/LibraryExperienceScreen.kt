@@ -1,6 +1,8 @@
 package com.wavepocket.radio
 
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -60,6 +62,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,12 +79,16 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -126,7 +133,44 @@ internal fun LibraryExperienceScreen(
     onOpenPlayer: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    var queueNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var moodTagRevision by remember { mutableStateOf(0) }
+    DisposableEffect(context, lifecycleOwner) {
+        val refresh = { queueNowMs = System.currentTimeMillis() }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context?, intent: Intent?) { refresh() }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_DATE_CHANGED)
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            context.registerReceiver(receiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            context.registerReceiver(receiver, filter)
+        }
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) refresh() }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        refresh()
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+    LaunchedEffect(queueNowMs) {
+        val waitMs = (nextDaypartBoundaryMs(queueNowMs) - queueNowMs).coerceAtLeast(1L)
+        delay(waitMs)
+        queueNowMs = System.currentTimeMillis()
+    }
+    val moodTagStore = remember(context) { TrackMoodTagStore(context) }
+    val moodTagRows = remember(moodTagRevision) { moodTagStore.all() }
+    val automaticQueue = remember(data.tracks, listeningHistory, moodTagRows, queueNowMs) {
+        automaticMoodQueue(data.tracks, moodTagRows, listeningHistory, queueNowMs)
+    }
     val accent = Accent
     val secondary = SecondaryAccent
     val muted = Muted
@@ -342,6 +386,32 @@ internal fun LibraryExperienceScreen(
             }
         }
 
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .glass(
+                    shape = RoundedCornerShape(15.dp),
+                    tint = accent,
+                    tintAlpha = 0.08f,
+                    strokeAlpha = 0.16f
+                )
+                .padding(horizontal = 10.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                val dayLabel = when (daypartAt(queueNowMs)) {
+                    QueueDaypart.MORNING -> "아침"
+                    QueueDaypart.AFTERNOON -> "오후"
+                    QueueDaypart.NIGHT -> "밤"
+                }
+                Text("$dayLabel 자동 무드 큐", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("시간대와 최근 청취 기준 · ${automaticQueue.size}곡", color = muted, fontSize = 9.5.sp)
+            }
+            TextButton(onClick = { showAutomaticMoodQueue = true }) { Text("미리 보기", color = secondary, fontSize = 10.sp) }
+            IconButton(onClick = { if (automaticQueue.isNotEmpty()) onPlayPlaylist(automaticQueue.map { it.track }) }, enabled = automaticQueue.isNotEmpty()) {
+                Icon(Icons.Filled.PlayArrow, "자동 무드 큐 재생", tint = if (automaticQueue.isNotEmpty()) accent else muted, modifier = Modifier.size(22.dp))
+            }
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val count = if (isShowingAlbumList) albumGroups.size else displayedTracks.size
             Text(
@@ -545,11 +615,8 @@ internal fun LibraryExperienceScreen(
     }
 
     if (showAutomaticMoodQueue) {
-        val now = remember { System.currentTimeMillis() }
-        val tagRows = remember { TrackMoodTagStore(context).all() }
-        val items = remember(data.tracks, listeningHistory, tagRows, now) {
-            automaticMoodQueue(data.tracks, tagRows, listeningHistory, now)
-        }
+        val now = queueNowMs
+        val items = automaticQueue
         GlassSheet(onDismiss = { showAutomaticMoodQueue = false }) {
             val label = when (daypartAt(now)) {
                 QueueDaypart.MORNING -> "아침"
@@ -649,17 +716,18 @@ internal fun LibraryExperienceScreen(
     }
 
     if (showMoodTags) {
-        GlassSheet(onDismiss = { showMoodTags = false }) {
+        GlassSheet(onDismiss = { showMoodTags = false; moodTagRevision++ }) {
             LibrarySheetHeader("무드별 음악", "곡에 분위기 태그를 붙이고 태그별로 모아 들어요")
             TrackMoodTagsPanel(
                 tracks = data.tracks,
                 onPlayTracks = { tracks ->
                     showMoodTags = false
+                    moodTagRevision++
                     onPlayPlaylist(tracks)
                 },
                 modifier = Modifier.heightIn(max = 320.dp)
             )
-            LibrarySheetClose { showMoodTags = false }
+            LibrarySheetClose { showMoodTags = false; moodTagRevision++ }
         }
     }
 

@@ -15,20 +15,7 @@ data class AutomaticMoodQueueItem(
     val lastPlayedAtMs: Long?
 )
 
-/**
- * Pure, offline queue builder. The caller supplies locally available tracks and persisted mood tags
- * (e.g. TrackMoodTagStore.all()) and listening receipt history (e.g. ListeningReceiptStore.entries()).
- * Nothing is read from or written to storage, no network/API is used, and stations are never output.
- *
- * Scoring: each matching daypart tag earns +10 (at most once per preference), each distinct matching
- * tag earns +2, and each qualifying play in the last 24 hours costs 6 points (capped at -18).
- * Tracks with no matching daypart tag remain eligible at score 0, so an untagged library still works.
- * Recent play count considers valid, non-station entries >=5 seconds old no more than 24 hours ago.
- * Equal scores use track.id ascending for reproducibility. Duplicate track IDs are collapsed.
- *
- * Host example: val items = automaticMoodQueue(appTracks, moodTagStore.all(), receiptStore.entries(), nowMs)
- * then call the existing queue/player callback with items.map { it.track }.
- */
+/** Pure, offline queue builder. No storage, playback, or network side effects. */
 fun automaticMoodQueue(
     tracks: List<LocalTrack>,
     moodTags: List<TrackMoodTag>,
@@ -43,31 +30,23 @@ fun automaticMoodQueue(
         .filter { it.trackId.isNotBlank() && normalizeMoodTag(it.tag).isNotBlank() }
         .groupBy { it.trackId }
         .mapValues { (_, rows) -> rows.map { normalizeMoodTag(it.tag) }.distinctBy(::tagKey) }
-    val playsByTrackKey = history.asSequence()
+    val recent = history.asSequence()
         .filter { !it.isStation && it.listenedMs >= MIN_RECORDED_LISTENING_MS && it.startedAtMs <= nowMs && nowMs - it.startedAtMs <= RECENT_WINDOW_MS }
-        .groupingBy { listeningKey(it.title, it.artist, false) }
-        .eachCount()
-    val lastPlayedByKey = history.asSequence()
-        .filter { !it.isStation && it.listenedMs >= MIN_RECORDED_LISTENING_MS && it.startedAtMs <= nowMs && nowMs - it.startedAtMs <= RECENT_WINDOW_MS }
-        .groupBy { listeningKey(it.title, it.artist, false) }
+        .toList()
+    val playsByTrackKey = recent.groupingBy { listeningKey(it.title, it.artist, false) }.eachCount()
+    val lastPlayedByKey = recent.groupBy { listeningKey(it.title, it.artist, false) }
         .mapValues { (_, rows) -> rows.maxOf { it.startedAtMs } }
 
     return tracks.distinctBy { it.id }.map { track ->
         val matching = tagsByTrack[track.id].orEmpty()
         val matchedPreferences = preferences.filter { pref -> matching.any { tagKey(it) in pref } }
-        val recentCount = playsByTrackKey[listeningKey(track.title, track.artist, false)] ?: 0
+        val key = listeningKey(track.title, track.artist, false)
+        val recentCount = playsByTrackKey[key] ?: 0
         val score = matchedPreferences.size * PREFERENCE_POINTS +
             matching.count { tag -> preferences.any { tagKey(tag) in it } } * MATCHED_TAG_POINTS -
             recentCount.coerceAtMost(MAX_RECENT_PLAY_PENALTY_COUNT) * RECENT_PLAY_PENALTY
-        AutomaticMoodQueueItem(
-            track = track,
-            score = score,
-            matchedTags = matching.filter { tag -> preferences.any { tagKey(tag) in it } },
-            recentPlayCount = recentCount,
-            lastPlayedAtMs = lastPlayedByKey[listeningKey(track.title, track.artist, false)]
-        )
-    }.sortedWith(compareByDescending<AutomaticMoodQueueItem> { it.score }.thenBy { it.track.id })
-        .take(limit)
+        AutomaticMoodQueueItem(track, score, matching.filter { tag -> preferences.any { tagKey(tag) in it } }, recentCount, lastPlayedByKey[key])
+    }.sortedWith(compareByDescending<AutomaticMoodQueueItem> { it.score }.thenBy { it.track.id }).take(limit)
 }
 
 /** Local timezone is obtained from Calendar; callers can pass daypart directly for deterministic tests. */
@@ -80,14 +59,48 @@ fun daypartAt(nowMs: Long): QueueDaypart {
     }
 }
 
-private fun tagKey(tag: String): String = normalizeMoodTag(tag).lowercase(Locale.ROOT)
+/** The next instant where local daypart changes. Used instead of periodic polling. */
+fun nextDaypartBoundaryMs(nowMs: Long): Long {
+    val calendar = Calendar.getInstance().apply { timeInMillis = nowMs }
+    val hour = calendar.get(Calendar.HOUR_OF_DAY)
+    val nextHour = when {
+        hour < 5 -> 5
+        hour < 12 -> 12
+        hour < 18 -> 18
+        else -> 29 // tomorrow at 05:00
+    }
+    calendar.set(Calendar.HOUR_OF_DAY, nextHour % 24)
+    calendar.set(Calendar.MINUTE, 0)
+    calendar.set(Calendar.SECOND, 0)
+    calendar.set(Calendar.MILLISECOND, 0)
+    if (nextHour == 29) calendar.add(Calendar.DAY_OF_YEAR, 1)
+    return calendar.timeInMillis
+}
 
+/** A content signature lets callers avoid recomputing when unrelated UI state changes. */
+data class AutomaticMoodQueueInputs(
+    val trackIds: List<String>,
+    val tagAssignments: List<Pair<String, String>>,
+    val recentHistory: List<Triple<String, String, Long>>,
+    val daypart: QueueDaypart
+)
+
+fun automaticMoodQueueInputs(
+    tracks: List<LocalTrack>, moodTags: List<TrackMoodTag>, history: List<ListeningEntry>, nowMs: Long
+): AutomaticMoodQueueInputs = AutomaticMoodQueueInputs(
+    trackIds = tracks.map { it.id },
+    tagAssignments = moodTags.map { it.trackId to normalizeMoodTag(it.tag) },
+    recentHistory = history.filter { !it.isStation && it.listenedMs >= MIN_RECORDED_LISTENING_MS && it.startedAtMs <= nowMs && nowMs - it.startedAtMs <= RECENT_WINDOW_MS }
+        .map { Triple(it.title, it.artist, it.startedAtMs) },
+    daypart = daypartAt(nowMs)
+)
+
+private fun tagKey(tag: String): String = normalizeMoodTag(tag).lowercase(Locale.ROOT)
 private const val PREFERENCE_POINTS = 10
 private const val MATCHED_TAG_POINTS = 2
 private const val RECENT_PLAY_PENALTY = 6
 private const val MAX_RECENT_PLAY_PENALTY_COUNT = 3
 private const val RECENT_WINDOW_MS = 24L * 60L * 60L * 1000L
-
 private val DAYPART_TAGS: Map<QueueDaypart, List<Set<String>>> = mapOf(
     QueueDaypart.MORNING to listOf(setOf("morning", "아침", "상쾌", "기상", "uplifting"), setOf("focus", "집중", "차분", "calm")),
     QueueDaypart.AFTERNOON to listOf(setOf("afternoon", "오후", "활기", "upbeat", "energy"), setOf("focus", "집중", "work", "업무")),

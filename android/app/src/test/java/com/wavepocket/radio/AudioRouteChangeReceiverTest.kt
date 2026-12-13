@@ -27,4 +27,32 @@ class AudioRouteChangeReceiverTest {
         assertEquals(AudioRouteChangeReceiver.COMMAND_PAUSE, AudioRouteChangeReceiver.audioRouteCommand(AudioManager.ACTION_AUDIO_BECOMING_NOISY, -1, -1, -1))
         assertNull(AudioRouteChangeReceiver.audioRouteCommand("unrelated", -1, -1, -1))
     }
+
+    @Test
+    fun legacyAutomaticRouteToggleControlsBothDirections() {
+        assertEquals("auto_resume_on_audio_route", AudioRouteChangeReceiver.PREF_AUTO_RESUME_KEY)
+        assertEquals("pause_on_audio_route_disconnect", AudioRouteChangeReceiver.PREF_AUTO_PAUSE_KEY)
+        assertNull(AudioRouteChangeReceiver.audioRouteCommand(Intent.ACTION_HEADSET_PLUG, -1, -1, 2))
+    }
+
+    @Test
+    fun reconnectOnlyResumesPlaybackPausedByRoute() {
+        val policy = AudioRoutePlaybackPolicy()
+        assertEquals(false, policy.shouldResumeOnConnect(hasMedia = true, castSessionActive = false))
+        policy.markPausedByRoute()
+        assertEquals(false, policy.shouldResumeOnConnect(hasMedia = false, castSessionActive = false))
+        assertEquals(true, policy.shouldResumeOnConnect(hasMedia = true, castSessionActive = false))
+        assertEquals(false, policy.shouldResumeOnConnect(hasMedia = true, castSessionActive = false))
+    }
+
+    @Test
+    fun castAndManualPauseNeverBecomeAutomaticResumeRequests() {
+        val policy = AudioRoutePlaybackPolicy()
+        policy.markPausedByRoute()
+        assertEquals(false, policy.shouldResumeOnConnect(hasMedia = true, castSessionActive = true))
+        assertEquals(true, policy.shouldResumeOnConnect(hasMedia = true, castSessionActive = false))
+        policy.markPausedByRoute()
+        policy.markManualPause()
+        assertEquals(false, policy.shouldResumeOnConnect(hasMedia = true, castSessionActive = false))
+    }
 }

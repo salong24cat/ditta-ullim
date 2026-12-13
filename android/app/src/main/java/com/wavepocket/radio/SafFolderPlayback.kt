@@ -190,11 +190,11 @@ internal fun SafFolderPlaybackScreen(
             }
         }
         if (treeUri != null) {
-            Button(
-                enabled = !busy,
+            GlassPill(
                 onClick = {
-                    val selectedTree = treeUri ?: return@Button
-                    val selectedId = currentId ?: return@Button
+                    if (busy) return@GlassPill
+                    val selectedTree = treeUri ?: return@GlassPill
+                    val selectedId = currentId ?: return@GlassPill
                     busy = true
                     scope.launch {
                         val tracks = withContext(Dispatchers.IO) {
@@ -205,17 +205,18 @@ internal fun SafFolderPlaybackScreen(
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Accent,
-                    contentColor = Color(0xFF06070C),
-                    disabledContainerColor = Color.White.copy(alpha = 0.06f),
-                    disabledContentColor = Muted
-                )
+                emphasized = !busy,
+                enabled = !busy
             ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = if (busy) Muted else Color(0xFF06070C), modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (busy) "음악 찾는 중…" else "이 폴더 음악 전체 재생", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    if (busy) "음악 찾는 중…" else "이 폴더 음악 전체 재생",
+                    color = if (busy) Muted else Color(0xFF06070C),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
             }
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(rows, key = SafFolderEntry::documentId) { entry ->

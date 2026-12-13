@@ -99,4 +99,34 @@ class AutomaticMoodQueueTest {
         assertEquals(listOf("local"), items.map { it.track.id })
         assertEquals(0, items.single().score)
     }
+
+    @Test fun nextBoundaryIsTheNextLocalMoodTransitionWithoutPolling() {
+        assertEquals(local(5), nextDaypartBoundaryMs(local(4)))
+        assertEquals(local(12), nextDaypartBoundaryMs(local(8)))
+        assertEquals(local(18), nextDaypartBoundaryMs(local(17)))
+        val late = Calendar.getInstance().apply { timeInMillis = local(23) }
+        late.add(Calendar.DAY_OF_YEAR, 1)
+        late.set(Calendar.HOUR_OF_DAY, 5)
+        late.set(Calendar.MINUTE, 0)
+        late.set(Calendar.SECOND, 0)
+        late.set(Calendar.MILLISECOND, 0)
+        assertEquals(late.timeInMillis, nextDaypartBoundaryMs(local(23)))
+    }
+
+    @Test fun queueInputsReflectDaypartTagHistoryAndTrackChanges() {
+        val now = local(8)
+        val tracks = listOf(track("one"))
+        val tags = listOf(tag("one", "focus"))
+        val history = listOf(entry("one", now - 10_000))
+        val initial = automaticMoodQueueInputs(tracks, tags, emptyList(), now)
+        assertEquals(QueueDaypart.MORNING, initial.daypart)
+        assertEquals(listOf("one"), initial.trackIds)
+        assertEquals(emptyList<Triple<String, String, Long>>(), initial.recentHistory)
+        val updated = automaticMoodQueueInputs(tracks + track("two"), tags + tag("two", "night"), history, now)
+        assertEquals(listOf("one", "two"), updated.trackIds)
+        assertEquals(listOf("one" to "focus", "two" to "night"), updated.tagAssignments)
+        assertEquals(1, updated.recentHistory.size)
+        assertTrue(initial != updated)
+    }
+
 }

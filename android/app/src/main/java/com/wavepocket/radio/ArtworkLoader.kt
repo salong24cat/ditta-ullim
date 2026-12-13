@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Looper
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
@@ -34,8 +35,12 @@ internal object ArtworkLoader {
             synchronized(cache) { cache[key] = bytes }
             return bytes
         }
-        val bytes = runCatching { read(context, uri) }.getOrNull()
-        synchronized(cache) { cache[key] = bytes }
+        val local = runCatching { read(context, uri) }.getOrNull()
+        val bytes = local ?: if (Looper.myLooper() != Looper.getMainLooper()) runCatching {
+            onlinePicture(context, uri)
+        }.getOrNull() else null
+        // Keep a main-thread miss retryable from a later background load.
+        if (bytes != null || Looper.myLooper() != Looper.getMainLooper()) synchronized(cache) { cache[key] = bytes }
         if (bytes != null) writeDiskCache(context, key, bytes)
         return bytes
     }
@@ -111,6 +116,22 @@ internal object ArtworkLoader {
             depth++
         }
         return null
+    }
+
+    private fun onlinePicture(context: Context, uri: Uri): ByteArray? {
+        val metadata = runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE) to
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }.getOrNull() ?: return null
+        val (title, artist) = metadata
+        if (title.isNullOrBlank() || artist.isNullOrBlank()) return null
+        return OnlineArtworkMatcher.find(title, artist)?.let(::shrink)
     }
 
     private fun shrink(bytes: ByteArray): ByteArray {

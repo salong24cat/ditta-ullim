@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -41,8 +42,7 @@ internal fun persistReadPermission(context: Context, uri: Uri) {
  * inside it so ExoPlayer receives a direct HTTP(S) URL. HLS (.m3u8) is left untouched.
  */
 internal suspend fun resolveRadioPlaylistUrl(rawUrl: String): String {
-    val lower = rawUrl.lowercase(Locale.ROOT)
-    if (!lower.endsWith(".m3u") && !lower.endsWith(".pls")) return rawUrl
+    val type = radioPlaylistType(rawUrl) ?: return rawUrl
     return withContext(Dispatchers.IO) {
         runCatching {
             val connection = URL(rawUrl).openConnection() as HttpURLConnection
@@ -51,23 +51,59 @@ internal suspend fun resolveRadioPlaylistUrl(rawUrl: String): String {
                 connection.readTimeout = 8_000
                 connection.instanceFollowRedirects = true
                 connection.setRequestProperty("User-Agent", RADIO_USER_AGENT)
-                val text = connection.inputStream.bufferedReader().use { it.readText() }
-                val candidate = text.lineSequence()
-                    .map { it.trim() }
-                    .firstNotNullOfOrNull { line ->
-                        when {
-                            line.startsWith("http://", true) || line.startsWith("https://", true) -> line
-                            line.startsWith("File", true) && line.contains('=') ->
-                                line.substringAfter('=').trim().takeIf { it.startsWith("http", true) }
-                            else -> null
-                        }
+                connection.inputStream.bufferedReader().use { reader ->
+                    val buffer = CharArray(8_192)
+                    val text = StringBuilder()
+                    while (text.length < MAX_RADIO_PLAYLIST_CHARS) {
+                        val count = reader.read(buffer, 0, minOf(buffer.size, MAX_RADIO_PLAYLIST_CHARS - text.length))
+                        if (count < 0) break
+                        text.append(buffer, 0, count)
                     }
-                candidate ?: rawUrl
+                    parseRadioPlaylistCandidate(text.toString(), rawUrl, type) ?: rawUrl
+                }
             } finally {
                 runCatching { connection.disconnect() }
             }
         }.getOrDefault(rawUrl)
     }
 }
+
+private const val MAX_RADIO_PLAYLIST_CHARS = 1_048_576
+internal enum class RadioPlaylistType { M3U, PLS }
+
+/** Classify valid HTTP(S) playlist URLs by path extension; query strings cannot change the type. */
+internal fun radioPlaylistType(rawUrl: String): RadioPlaylistType? = runCatching {
+    val uri = URI(rawUrl)
+    if (!(uri.scheme.equals("http", true) || uri.scheme.equals("https", true)) ||
+        uri.host.isNullOrBlank() || uri.rawUserInfo != null || uri.port > 65_535
+    ) return@runCatching null
+
+    when (uri.rawPath.orEmpty().substringAfterLast('/').substringAfterLast('.', "").lowercase(Locale.ROOT)) {
+        "m3u" -> RadioPlaylistType.M3U
+        "pls" -> RadioPlaylistType.PLS
+        else -> null // Includes HLS (.m3u8).
+    }
+}.getOrNull()
+
+/** Pure, defensive resolver: playlist references may be relative, but the result must be HTTP(S). */
+internal fun parseRadioPlaylistCandidate(text: String, playlistUrl: String, type: RadioPlaylistType): String? = runCatching {
+    val lines = text.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
+    val entries = when (type) {
+        RadioPlaylistType.M3U -> lines.filterNot { it.startsWith('#') }
+        RadioPlaylistType.PLS -> {
+            val fileLine = Regex("(?i)^File(\\d+)\\s*=\\s*(.*?)\\s*$")
+            lines.mapNotNull { line -> fileLine.matchEntire(line)?.let { match ->
+                match.groupValues[1].toIntOrNull()?.let { index -> index to match.groupValues[2] }
+            } }.sortedBy { it.first }.map { it.second }
+        }
+    }
+    val base = URI(playlistUrl)
+    entries.firstNotNullOfOrNull { entry -> runCatching {
+        val resolved = base.resolve(URI(entry.trim())).normalize()
+        resolved.toASCIIString().takeIf {
+            resolved.host != null && (resolved.scheme.equals("http", true) || resolved.scheme.equals("https", true))
+        }
+    }.getOrNull() }
+}.getOrNull()
 
 internal const val RADIO_USER_AGENT = "Ddittauurim/1.1 (Android)"

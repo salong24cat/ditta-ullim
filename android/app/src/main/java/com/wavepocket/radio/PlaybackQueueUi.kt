@@ -113,8 +113,9 @@ internal fun PlaybackQueueDialog(
                                 Text(entry.artist, color = Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Spacer(Modifier.width(5.dp))
-                            val reorderable = index > latestCurrentIndex.value && index > 0
-                            TextButton(onClick = { latestOnMove.value(index, index - 1) }, enabled = reorderable) { Text("↑", color = if (reorderable) Accent else Muted) }
+                            val reorderable = index > latestCurrentIndex.value
+                            val canMoveUp = index > latestCurrentIndex.value + 1
+                            TextButton(onClick = { latestOnMove.value(index, index - 1) }, enabled = canMoveUp) { Text("↑", color = if (canMoveUp) Accent else Muted) }
                             TextButton(onClick = { latestOnMove.value(index, index + 1) }, enabled = reorderable && index < displayedEntries.lastIndex) { Text("↓", color = if (reorderable && index < displayedEntries.lastIndex) Accent else Muted) }
                         }
                     }

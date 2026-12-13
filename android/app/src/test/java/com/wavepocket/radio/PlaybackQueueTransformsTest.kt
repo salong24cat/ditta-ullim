@@ -33,6 +33,26 @@ class PlaybackQueueTransformsTest {
     }
 
     @Test
+    fun addNextNeverMovesCurrentItemAndKeepsAlreadyNextItemInPlace() {
+        assertEquals(
+            listOf("a", "b", "d", "c", "e"),
+            PlaybackQueueTransforms.addNext(listOf("a", "b", "c", "d", "e"), 1, listOf("b", "d"))
+        )
+        assertEquals(
+            listOf("a", "b", "c", "d"),
+            PlaybackQueueTransforms.addNext(listOf("a", "b", "c", "d"), 1, listOf("c"))
+        )
+    }
+
+    @Test
+    fun addNextMovesQueuedItemsFromBothSidesOfCurrentWithoutMovingCurrent() {
+        assertEquals(
+            listOf("b", "c", "a", "e", "d"),
+            PlaybackQueueTransforms.addNext(listOf("a", "b", "c", "d", "e"), 2, listOf("a", "e"))
+        )
+    }
+
+    @Test
     fun addNextEmptyRequestReturnsUnchangedQueueCopy() {
         assertEquals(listOf("a", "b"), PlaybackQueueTransforms.addNext(listOf("a", "b"), 0, emptyList()))
     }

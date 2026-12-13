@@ -26,6 +26,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionError
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.collect.ImmutableList
@@ -76,6 +77,9 @@ class ScheduledPlaybackService : MediaLibraryService() {
     private var crossfadeController: LocalCrossfadeController? = null
     private var crossfadeSeconds = 0
     private var statePreferenceListener: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private var audioRouteChangeMonitor: AudioRouteChangeMonitor? = null
+    private val audioRoutePlaybackPolicy = AudioRoutePlaybackPolicy()
+    private var applyingAudioRoutePause = false
 
     override fun onCreate() {
         super.onCreate()
@@ -148,6 +152,8 @@ class ScheduledPlaybackService : MediaLibraryService() {
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!playWhenReady) reconnectJob?.cancel()
+                if (playWhenReady) audioRoutePlaybackPolicy.markPlaybackStarted()
+                else if (!applyingAudioRoutePause) audioRoutePlaybackPolicy.markManualPause()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -271,7 +277,7 @@ class ScheduledPlaybackService : MediaLibraryService() {
                 params: LibraryParams?
             ): ListenableFuture<LibraryResult<MediaItem>> = Futures.immediateFuture(
                 if (isAllowedBrowser(browser)) LibraryResult.ofItem(folder(ROOT_ID, "디따울림"), params)
-                else LibraryResult.ofError(LibraryResult.RESULT_ERROR_PERMISSION_DENIED, params)
+                else LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED, params)
             )
 
             override fun onGetChildren(
@@ -283,10 +289,10 @@ class ScheduledPlaybackService : MediaLibraryService() {
                 params: LibraryParams?
             ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
                 if (!isAllowedBrowser(browser)) {
-                    return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_PERMISSION_DENIED, params))
+                    return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED, params))
                 }
                 if (page < 0 || pageSize <= 0) {
-                    return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE, params))
+                    return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_BAD_VALUE, params))
                 }
                 val data = AppStorage(this@ScheduledPlaybackService).load()
                 val all = when (parentId) {
@@ -312,11 +318,11 @@ class ScheduledPlaybackService : MediaLibraryService() {
                 mediaId: String
             ): ListenableFuture<LibraryResult<MediaItem>> {
                 if (!isAllowedBrowser(browser)) {
-                    return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_PERMISSION_DENIED))
+                    return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED))
                 }
                 val item = browserItem(mediaId)
                 return Futures.immediateFuture(
-                    if (item == null) LibraryResult.ofError(LibraryResult.RESULT_ERROR_PERMISSION_DENIED)
+                    if (item == null) LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED)
                     else LibraryResult.ofItem(item, null)
                 )
             }
@@ -341,6 +347,23 @@ class ScheduledPlaybackService : MediaLibraryService() {
             .setSessionActivity(sessionActivity)
             .build()
         restoreSleepTimer()
+        audioRouteChangeMonitor = AudioRouteChangeMonitor(this) { command ->
+            val player = castPlayer ?: return@AudioRouteChangeMonitor
+            // A route change must not control an active Cast session.
+            if (player.isCastSessionAvailable) return@AudioRouteChangeMonitor
+            when (command) {
+                AudioRouteChangeReceiver.COMMAND_PAUSE -> {
+                    if (player.playWhenReady && player.mediaItemCount > 0) {
+                        audioRoutePlaybackPolicy.markPausedByRoute()
+                        applyingAudioRoutePause = true
+                        try { player.pause() } finally { applyingAudioRoutePause = false }
+                    }
+                }
+                AudioRouteChangeReceiver.COMMAND_PLAY -> {
+                    if (audioRoutePlaybackPolicy.shouldResumeOnConnect(player.mediaItemCount > 0, false)) player.play()
+                }
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = mediaSession
@@ -558,6 +581,8 @@ class ScheduledPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        audioRouteChangeMonitor?.close()
+        audioRouteChangeMonitor = null
         crossfadeController?.release()
         crossfadeController = null
         statePreferenceListener?.let { getSharedPreferences("wavepocket", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(it) }

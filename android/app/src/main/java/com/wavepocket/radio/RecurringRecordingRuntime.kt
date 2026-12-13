@@ -198,7 +198,7 @@ class RecurringRecordingService : android.app.Service() {
             val uri = android.net.Uri.fromFile(file).toString()
             AppStorage(context).enqueueCompletedRecording(LocalTrack(
                 uri = uri, title = file.nameWithoutExtension, artist = station,
-                mimeType = "audio/mpeg", fileName = file.name))
+                mimeType = recordingFileMime(file.name), fileName = file.name))
             context.sendBroadcast(Intent(ACTION_RECORDING_REGISTERED).setPackage(context.packageName))
         }
     }

@@ -4,15 +4,17 @@ package com.wavepocket.radio
 object PlaybackQueueTransforms {
     /**
      * Moves requested IDs to play immediately after [currentIndex], preserving their request order.
-     * IDs already in [queue] are moved rather than duplicated. Repeated IDs in [requestedIds] are
-     * considered once. Invalid current indices are treated as an empty queue (insertion at the start).
+     * IDs already in [queue] are moved rather than duplicated. The current item is never moved,
+     * even if it appears in [requestedIds]. Repeated IDs in [requestedIds] are considered once.
+     * Invalid current indices are treated as an empty queue (insertion at the start).
      */
     fun addNext(
         queue: List<String>,
         currentIndex: Int,
         requestedIds: List<String>
     ): List<String> {
-        val movingIds = requestedIds.distinct()
+        val currentId = queue.getOrNull(currentIndex)
+        val movingIds = requestedIds.distinct().filterNot { it == currentId }
         if (movingIds.isEmpty()) return queue.toList()
 
         val movingSet = movingIds.toHashSet()

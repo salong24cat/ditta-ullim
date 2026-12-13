@@ -5,7 +5,6 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.util.Log
-import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -27,15 +26,14 @@ internal data class AudioPipelineSnapshot(
     val directOutput: String
 )
 
-/** Captures the actual decoded input format and decoder reported by Media3. */
+/** Captures the input format and decoder reported by Media3; these are not output-device measurements. */
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 internal object AudioPipelineDiagnostics {
-    private data class InputFormat(
+    internal data class InputFormat(
         val mimeType: String? = null,
         val sampleRateHz: Int = 0,
         val channelCount: Int = 0,
-        val bitrate: Int = 0,
-        val pcmEncoding: Int = C.ENCODING_INVALID
+        val bitrate: Int = 0
     )
 
     @Volatile private var inputFormat = InputFormat()
@@ -47,8 +45,7 @@ internal object AudioPipelineDiagnostics {
             mimeType = format.sampleMimeType,
             sampleRateHz = format.sampleRate,
             channelCount = format.channelCount,
-            bitrate = format.bitrate,
-            pcmEncoding = format.pcmEncoding
+            bitrate = format.bitrate
         )
         decoderName = null
     }
@@ -114,16 +111,9 @@ internal object AudioPipelineDiagnostics {
         val mime = measured.mimeType
             ?: uri?.lastPathSegment?.let(::audioMimeTypeForFileName)
             ?: track?.mimeType
-        val sampleRate = measured.sampleRateHz.takeIf { it > 0 } ?: track?.sampleRateHz ?: 0
-        val bitDepth = track?.bitsPerSample?.takeIf { it > 0 }
-            ?: pcmBitDepth(measured.pcmEncoding)
-        val format = buildList {
-            add(mime?.substringAfter('/')?.substringBefore(';')?.uppercase(Locale.ROOT) ?: "형식 확인 중")
-            if (sampleRate > 0) add(formatSampleRate(sampleRate))
-            if (measured.channelCount > 0) add(if (measured.channelCount == 1) "모노" else "${measured.channelCount}채널")
-            if (bitDepth != null) add("${bitDepth}bit 소스")
-            if (measured.bitrate > 0) add("${measured.bitrate / 1000} kbps")
-        }.joinToString(" · ")
+        val format = formatAudioFormatLabel(mime, track?.sampleRateHz, track?.bitsPerSample, measured)
+        // A file tag is not evidence of the format currently being consumed by the decoder.
+        val sampleRate = measured.sampleRateHz.takeIf { it > 0 } ?: 0
 
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val outputRate = audioManager?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 0
@@ -205,13 +195,26 @@ internal object AudioPipelineDiagnostics {
     private fun formatSampleRate(sampleRateHz: Int): String =
         if (sampleRateHz >= 1000) String.format(Locale.US, "%.1f kHz", sampleRateHz / 1000f) else "$sampleRateHz Hz"
 
-    private fun pcmBitDepth(encoding: Int): Int? = when (encoding) {
-        C.ENCODING_PCM_8BIT -> 8
-        C.ENCODING_PCM_16BIT, C.ENCODING_PCM_16BIT_BIG_ENDIAN -> 16
-        C.ENCODING_PCM_24BIT, C.ENCODING_PCM_24BIT_BIG_ENDIAN -> 24
-        C.ENCODING_PCM_32BIT, C.ENCODING_PCM_32BIT_BIG_ENDIAN, C.ENCODING_PCM_FLOAT, C.ENCODING_PCM_FLOAT_BIG_ENDIAN -> 32
-        else -> null
-    }
+    internal fun formatAudioFormatLabel(
+        mimeType: String?,
+        fileSampleRateHz: Int?,
+        fileBitDepth: Int?,
+        input: InputFormat
+    ): String = buildList {
+        add(mimeType?.substringAfter('/')?.substringBefore(';')?.uppercase(Locale.ROOT) ?: "형식 확인 중")
+        val fileDetails = buildList {
+            fileSampleRateHz?.takeIf { it > 0 }?.let { add(formatSampleRate(it)) }
+            fileBitDepth?.takeIf { it in 1..64 }?.let { add("${it}bit") }
+        }
+        if (fileDetails.isNotEmpty()) add("파일: ${fileDetails.joinToString(" / ")}")
+        val inputDetails = buildList {
+            input.sampleRateHz.takeIf { it > 0 }?.let { add(formatSampleRate(it)) }
+            input.channelCount.takeIf { it > 0 }?.let { add(if (it == 1) "모노" else "${it}채널") }
+        }
+        if (inputDetails.isNotEmpty()) add("Media3 입력: ${inputDetails.joinToString(" / ")}")
+        // Format.bitrate is stream/container metadata; it is not a live bitrate measurement.
+        if (input.bitrate > 0) add("명시된 비트레이트 ${input.bitrate / 1000} kbps")
+    }.joinToString(" · ")
 
     private fun deviceLabel(type: Int): String = when (type) {
         AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> "내장 스피커"

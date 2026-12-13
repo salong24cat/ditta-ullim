@@ -131,6 +131,9 @@ internal fun buildBackupJson(backup: AppBackup): String {
                 .put("url", station.url)
                 .put("permissionConfirmed", station.permissionConfirmed)
                 .put("isFavorite", station.isFavorite)
+                .put("genre", station.genre)
+                .put("country", station.country)
+                .put("thumbnailUri", station.thumbnailUri)
         )
     }
     val ftpServers = JSONArray()
@@ -230,7 +233,10 @@ internal fun parseBackupJson(text: String): AppBackup? {
             name = item.optString("name"),
             url = item.optString("url"),
             permissionConfirmed = item.optBoolean("permissionConfirmed", false),
-            isFavorite = item.optBoolean("isFavorite", false)
+            isFavorite = item.optBoolean("isFavorite", false),
+            genre = item.optString("genre"),
+            country = item.optString("country"),
+            thumbnailUri = item.optString("thumbnailUri")
         )
     }
     val ftpServers = data.optJSONArray("ftpServers").objectList { item ->

@@ -11,6 +11,7 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.ensureActive
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import kotlin.coroutines.resume
@@ -43,7 +44,9 @@ internal data class TelegramSavedMessagesState(
     val items: List<TelegramAudioItem> = emptyList(),
     val isLoading: Boolean = false,
     val error: String? = null,
-    val passwordHint: String = ""
+    val passwordHint: String = "",
+    val hasMore: Boolean = false,
+    val isLoadingMore: Boolean = false
 )
 
 internal class TelegramSavedMessagesClient(context: Context) {
@@ -131,7 +134,7 @@ internal class TelegramSavedMessagesClient(context: Context) {
         val activeClient = client
         if (chatId == null || activeClient == null) return
         mutableState.value = mutableState.value.copy(status = "저장 메시지를 불러오는 중입니다.", isLoading = true, error = null)
-        activeClient.send(TdApi.GetChatHistory(chatId, 0, 0, HISTORY_LIMIT, false), Client.ResultHandler { response ->
+        activeClient.send(TdApi.GetChatHistory(chatId, 0, 0, HISTORY_PAGE_SIZE, false), Client.ResultHandler { response ->
             mainHandler.post {
                 when (response) {
                     is TdApi.Messages -> {
@@ -141,7 +144,9 @@ internal class TelegramSavedMessagesClient(context: Context) {
                             status = if (items.isEmpty()) "최근 저장 메시지에서 음악 파일을 찾지 못했습니다." else "저장 메시지의 오디오 ${items.size}개를 찾았습니다.",
                             items = items,
                             isLoading = false,
-                            error = null
+                            error = null,
+                            hasMore = response.messages.size >= HISTORY_PAGE_SIZE,
+                            isLoadingMore = false
                         )
                     }
                     is TdApi.Error -> showError(response, "저장 메시지를 불러오지 못했습니다.")
@@ -149,6 +154,29 @@ internal class TelegramSavedMessagesClient(context: Context) {
                         status = "저장 메시지 응답을 읽지 못했습니다.",
                         isLoading = false
                     )
+                }
+            }
+        })
+    }
+
+    /** Fetches the next older Saved Messages page, anchored to the oldest returned audio message. */
+    fun loadMoreSavedMessages() {
+        val current = mutableState.value
+        val chatId = selfChatId ?: return
+        val activeClient = client ?: return
+        if (!current.hasMore || current.isLoadingMore || current.isLoading) return
+        val before = current.items.minOfOrNull(TelegramAudioItem::messageId) ?: return
+        mutableState.value = current.copy(isLoadingMore = true, error = null)
+        activeClient.send(TdApi.GetChatHistory(chatId, before, 0, HISTORY_PAGE_SIZE, false), Client.ResultHandler { response ->
+            mainHandler.post {
+                when (response) {
+                    is TdApi.Messages -> {
+                        val latest = mutableState.value
+                        val combined = (latest.items + response.messages.mapNotNull(::toAudioItem)).distinctBy(TelegramAudioItem::messageId)
+                        mutableState.value = latest.copy(items = combined, hasMore = response.messages.size >= HISTORY_PAGE_SIZE, isLoadingMore = false, status = "저장 메시지 오디오 ${combined.size}개를 불러왔습니다.")
+                    }
+                    is TdApi.Error -> mutableState.value = mutableState.value.copy(isLoadingMore = false, error = "이전 메시지를 불러오지 못했습니다: ${response.message}")
+                    else -> mutableState.value = mutableState.value.copy(isLoadingMore = false, error = "이전 메시지 응답을 읽지 못했습니다.")
                 }
             }
         })
@@ -204,7 +232,28 @@ internal class TelegramSavedMessagesClient(context: Context) {
                 .take(120)
                 .ifBlank { "telegram-audio" }
             val target = File(destinationDirectory, "${UUID.randomUUID()}-$safeName")
-            File(downloaded.local.path).copyTo(target, overwrite = false)
+            val temporary = File(destinationDirectory, ".${target.name}.part")
+            try {
+                File(downloaded.local.path).inputStream().use { input ->
+                    temporary.outputStream().use { output ->
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                        }
+                        output.fd.sync()
+                    }
+                }
+                coroutineContext.ensureActive()
+                if (!temporary.renameTo(target)) throw IOException("다운로드 파일을 완료 처리하지 못했습니다.")
+                target
+            } catch (error: Throwable) {
+                temporary.delete()
+                target.delete()
+                throw error
+            }
         }
     }
 
@@ -391,7 +440,7 @@ internal class TelegramSavedMessagesClient(context: Context) {
     }
 
     private companion object {
-        const val HISTORY_LIMIT = 100
+        const val HISTORY_PAGE_SIZE = 100
         const val DOWNLOAD_PRIORITY = 32
         val AUDIO_EXTENSIONS = setOf("mp3", "flac", "m4a", "aac", "wav", "ogg", "opus", "wma", "aiff", "aif", "oga")
     }

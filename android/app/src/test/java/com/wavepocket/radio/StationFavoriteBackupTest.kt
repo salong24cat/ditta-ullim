@@ -17,4 +17,24 @@ class StationFavoriteBackupTest {
         val raw = """{"app":"$BACKUP_APP_MARKER","schemaVersion":1,"data":{"stations":[{"id":"old","name":"Old","url":"https://example.test/"}]}}"""
         assertFalse(requireNotNull(parseBackupJson(raw)).data.stations.single().isFavorite)
     }
+
+    @Test fun stationMetadataIsPreservedInBackupRoundTrip() {
+        val station = Station(id = "station-meta", name = "Jazz", url = "https://radio.example/live", permissionConfirmed = true,
+            genre = "Jazz", country = "KR", thumbnailUri = "https://images.example/radio.jpg")
+        val backup = AppBackup(AppData(stations = listOf(station)), null, emptyMap(), 0L)
+        val restored = requireNotNull(parseBackupJson(buildBackupJson(backup))).data.stations.single()
+        assertTrue(restored.permissionConfirmed)
+        org.junit.Assert.assertEquals("Jazz", restored.genre)
+        org.junit.Assert.assertEquals("KR", restored.country)
+        org.junit.Assert.assertEquals("https://images.example/radio.jpg", restored.thumbnailUri)
+    }
+
+    @Test fun olderStationBackupsDefaultMetadataToEmptyWithoutGrantingPlaybackPermission() {
+        val raw = """{"app":"$BACKUP_APP_MARKER","schemaVersion":1,"data":{"stations":[{"id":"old","name":"Old","url":"https://example.test/"}]}}"""
+        val restored = requireNotNull(parseBackupJson(raw)).data.stations.single()
+        assertFalse(restored.permissionConfirmed)
+        org.junit.Assert.assertEquals("", restored.genre)
+        org.junit.Assert.assertEquals("", restored.country)
+        org.junit.Assert.assertEquals("", restored.thumbnailUri)
+    }
 }

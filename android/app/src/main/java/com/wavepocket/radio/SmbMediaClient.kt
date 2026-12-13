@@ -57,6 +57,7 @@ class SmbMediaClient {
             }
         }.sortedWith(compareBy<SmbEntry>({!it.isDirectory},{it.name.lowercase()}))
     }
+    @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
     fun dataSourceFactory(server:SmbServer,password:String):DataSource.Factory = DataSource.Factory { SmbDataSource(server,password) }
     fun mediaItemUri(server:SmbServer,path:String):android.net.Uri {
         val parts=pathParts(path)
@@ -86,6 +87,7 @@ class SmbMediaClient {
 }
 
 /** Routes smb://<server-id>/<share-relative-path>; all other schemes keep the normal Media3 path. */
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class SmbRoutingDataSourceFactory(
     private val fallback:DataSource.Factory,
     private val store:SmbCredentialStore
@@ -116,6 +118,7 @@ class SmbRoutingDataSourceFactory(
 }
 
 /** Media3 invokes open/read/close off the UI thread. Reads use SMB file offsets for seek; no whole-file staging. */
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 private class SmbDataSource(private val server:SmbServer,private val password:String):DataSource {
     private var listener:TransferListener?=null; private var remote:SmbMediaClient.RemoteFile?=null; private var uri:android.net.Uri?=null
     private var position=0L; private var end=Long.MAX_VALUE; private val closed=AtomicBoolean(true)

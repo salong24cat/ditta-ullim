@@ -3,6 +3,7 @@ package com.wavepocket.radio
 import android.content.Context
 import android.os.Environment
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -22,12 +23,7 @@ class StreamRecorder(context: Context) {
         private set
 
     @Synchronized
-    fun start(
-        url: String,
-        onStarted: (File) -> Unit,
-        onError: (String) -> Unit,
-        onFinished: (File?) -> Unit
-    ) {
+    fun start(url: String, onStarted: (File) -> Unit, onError: (String) -> Unit, onFinished: (File?) -> Unit) {
         if (running) return
         running = true
         val activeRunId = ++runId
@@ -36,78 +32,57 @@ class StreamRecorder(context: Context) {
             var localConnection: HttpURLConnection? = null
             var localFile: File? = null
             try {
-                val openedConnection = (URL(url).openConnection() as HttpURLConnection).apply {
+                val streamUrl = runBlocking { resolveRadioPlaylistUrl(url) }
+                if (!isActive(activeRunId)) return@thread
+                val opened = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15_000
                     readTimeout = 20_000
                     setRequestProperty("Icy-MetaData", "1")
                     setRequestProperty("User-Agent", "Dittawoollim/1.0 Android")
                 }
-                localConnection = openedConnection
+                localConnection = opened
                 synchronized(this) {
                     if (!isActive(activeRunId)) return@thread
-                    connection = openedConnection
+                    connection = opened
                 }
-                openedConnection.connect()
+                opened.connect()
                 if (!isActive(activeRunId)) return@thread
-                val response = openedConnection.responseCode
+                val response = opened.responseCode
                 if (response !in 200..299) throw IllegalStateException("스트림 응답 오류: HTTP $response")
-
-                val type = openedConnection.contentType.orEmpty().lowercase(Locale.ROOT)
-                if (url.substringBefore('?').endsWith(".m3u8", ignoreCase = true) ||
-                    type.contains("mpegurl") || type.contains("vnd.apple.mpegurl")) {
-                    throw IllegalArgumentException("HLS 녹음은 아직 지원하지 않습니다. MP3 Icecast/Shoutcast URL을 사용하세요.")
+                val format = recordingStreamFormat(opened.contentType, streamUrl)
+                val metaint = opened.getHeaderField("icy-metaint")?.let {
+                    it.toIntOrNull()?.takeIf { value -> value > 0 }
+                        ?: throw IllegalArgumentException("ICY 메타데이터 간격이 올바르지 않습니다.")
+                } ?: 0
+                if (format.extension == "aac" && metaint in 1..6) {
+                    throw IllegalArgumentException("ICY 메타데이터 간격이 너무 짧아 AAC 동기화 헤더를 안전하게 확인할 수 없습니다.")
                 }
-                if (!type.contains("audio/mpeg") && !type.contains("audio/mp3")) {
-                    throw IllegalArgumentException("MP3(audio/mpeg)로 확인된 스트림만 녹음할 수 있습니다. 현재 형식: ${type.ifBlank { "미확인" }}")
-                }
-                if (!isActive(activeRunId)) return@thread
-
                 val musicDir = appContext.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: appContext.filesDir
                 val dir = File(musicDir, "디따울림").apply { mkdirs() }
                 val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-                val recordingFile = File.createTempFile("디따울림-$stamp-", ".mp3", dir)
+                val recordingFile = File.createTempFile("디따울림-$stamp-", ".${format.extension}", dir)
                 localFile = recordingFile
                 synchronized(this) {
                     if (!isActive(activeRunId)) return@thread
                     outputFile = recordingFile
                     onStarted(recordingFile)
                 }
-
-                val metaint = openedConnection.getHeaderField("icy-metaint")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
-                openedConnection.inputStream.use { input ->
+                opened.inputStream.use { input ->
                     FileOutputStream(recordingFile).use { output ->
-                        if (metaint == 0) {
-                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                            while (isActive(activeRunId)) {
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                output.write(buffer, 0, count)
+                        val streamInput: java.io.InputStream = if (format.extension == "aac") {
+                            val probe = ByteArray(7)
+                            var count = 0
+                            while (count < probe.size) {
+                                val n = input.read(probe, count, probe.size - count)
+                                if (n < 0) break
+                                if (n > 0) count += n
                             }
-                        } else {
-                            val buffer = ByteArray(16 * 1024)
-                            while (isActive(activeRunId)) {
-                                var audioRemaining = metaint
-                                while (audioRemaining > 0 && isActive(activeRunId)) {
-                                    val count = input.read(buffer, 0, minOf(buffer.size, audioRemaining))
-                                    if (count < 0) return@thread
-                                    output.write(buffer, 0, count)
-                                    audioRemaining -= count
-                                }
-                                if (!isActive(activeRunId)) break
-                                val lengthByte = input.read()
-                                if (lengthByte < 0) break
-                                var metadataRemaining = lengthByte * 16
-                                while (metadataRemaining > 0 && isActive(activeRunId)) {
-                                    val skipped = input.skip(metadataRemaining.toLong()).toInt()
-                                    if (skipped > 0) {
-                                        metadataRemaining -= skipped
-                                    } else {
-                                        if (input.read() < 0) break
-                                        metadataRemaining--
-                                    }
-                                }
+                            if (count != probe.size || !isAdtsHeader(probe)) {
+                                throw IllegalArgumentException("AAC 스트림에서 ADTS 프레임 동기화 헤더를 확인할 수 없습니다.")
                             }
-                        }
+                            PrefixInputStream(probe.copyOf(count), input)
+                        } else input
+                        copyIcyAudio(streamInput, { bytes, n -> if (isActive(activeRunId)) output.write(bytes, 0, n) }, metaint, active = { isActive(activeRunId) })
                     }
                 }
             } catch (e: Exception) {
@@ -116,23 +91,22 @@ class StreamRecorder(context: Context) {
                 localConnection?.disconnect()
                 val readyFile = localFile?.takeIf { it.exists() && it.length() > 0L }
                 if (readyFile == null) localFile?.delete()
-                val isCurrentRun = synchronized(this) {
-                    if (runId != activeRunId) {
-                        false
-                    } else {
+                val current = synchronized(this) {
+                    if (runId == activeRunId) {
                         running = false
                         connection = null
                         outputFile = readyFile
                         true
+                    } else {
+                        false
                     }
                 }
-                if (isCurrentRun) onFinished(readyFile)
+                if (current) onFinished(readyFile)
             }
         }
     }
 
-    @Synchronized
-    fun stop() {
+    @Synchronized fun stop() {
         running = false
         connection?.disconnect()
         connection = null
@@ -150,5 +124,21 @@ class StreamRecorder(context: Context) {
                 Unit
             } ?: error("저장 위치를 열 수 없습니다.")
         }
+    }
+
+    private class PrefixInputStream(private val prefix: ByteArray, private val delegate: java.io.InputStream) : java.io.InputStream() {
+        private var position = 0
+        override fun read(): Int = if (position < prefix.size) prefix[position++].toInt() and 0xff else delegate.read()
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (length == 0) return 0
+            if (position < prefix.size) {
+                val count = minOf(length, prefix.size - position)
+                prefix.copyInto(buffer, offset, position, position + count)
+                position += count
+                return count
+            }
+            return delegate.read(buffer, offset, length)
+        }
+        override fun close() = delegate.close()
     }
 }

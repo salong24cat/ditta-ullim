@@ -81,6 +81,8 @@ class WifiMusicUploadServer(
     private val worker = ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(4),
         { r -> Thread(r, "wifi-music-upload").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
     private val clients: MutableSet<Socket> = Collections.synchronizedSet(mutableSetOf())
+    private val storageLock = Any()
+    private var reservedUploadBytes = 0L
     private val tokenBytes = ByteArray(24).also(SecureRandom()::nextBytes)
     val token: String = tokenBytes.joinToString("") { "%02x".format(it) }
     @Volatile private var server: ServerSocket? = null
@@ -102,10 +104,19 @@ class WifiMusicUploadServer(
         val dir = appContext.getExternalFilesDir(Environment.DIRECTORY_MUSIC)
             ?: appContext.filesDir.resolve("Music")
         if (!dir.exists() && !dir.mkdirs()) { respond(output, 500, "비공개 음악 폴더를 만들 수 없습니다."); return }
-        val destination = uniqueDestination(dir, name)
+        val reserved = synchronized(storageLock) {
+            val available = dir.usableSpace
+            if (!hasStorageCapacity(available, reservedUploadBytes, length)) false
+            else { reservedUploadBytes += length; true }
+        }
+        if (!reserved) { respond(output, 507, "저장 공간이 부족합니다. 여유 공간을 확보한 뒤 다시 시도하세요."); return }
+        var destination: File? = null
         var remaining = length
+        var fullyReceived = false
         try {
-            destination.outputStream().buffered().use { out ->
+            val target = uniqueDestination(dir, name)
+            destination = target
+            target.outputStream().buffered().use { out ->
                 val buffer = ByteArray(64 * 1024)
                 while (remaining > 0) {
                     val n = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
@@ -114,13 +125,18 @@ class WifiMusicUploadServer(
                     remaining -= n
                 }
             }
+            fullyReceived = true
             // Do not report success until the host has completed persistence/registration.
-            onSaved(destination)
-            respond(output, 201, "저장됨: ${destination.name}", "text/plain; charset=utf-8")
+            onSaved(target)
+            respond(output, 201, "저장됨: ${target.name}", "text/plain; charset=utf-8")
         } catch (e: Exception) {
             // Keep a fully received file if host registration fails; it can be recovered later.
-            if (remaining > 0) destination.delete()
-            try { respond(output, 503, "파일은 기기에 남아 있지만 앱 등록에 실패했습니다. ${e.message ?: "다시 시도해 주세요."}") } catch (_: Exception) { }
+            if (!fullyReceived) destination?.delete()
+            val message = if (fullyReceived) "파일은 기기에 남아 있지만 앱 등록에 실패했습니다. ${e.message ?: "다시 시도해 주세요."}"
+                else "업로드가 완료되지 않아 부분 파일을 정리했습니다. ${e.message ?: "다시 시도해 주세요."}"
+            try { respond(output, 503, message) } catch (_: Exception) { }
+        } finally {
+            synchronized(storageLock) { reservedUploadBytes = (reservedUploadBytes - length).coerceAtLeast(0L) }
         }
     }
 
@@ -220,6 +236,7 @@ class WifiMusicUploadServer(
 
     companion object {
         const val MAX_FILE_BYTES: Long = 512L * 1024L * 1024L
+        const val MIN_FREE_SPACE_BYTES: Long = 32L * 1024L * 1024L
         private val EXTENSIONS = setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "aiff", "aif")
 
         /** Returns an IPv4 on a live Wi-Fi-named interface; avoids requiring location/network permissions. */
@@ -255,6 +272,11 @@ class WifiMusicUploadServer(
             else -> "application/octet-stream"
         }
 
+        internal fun hasStorageCapacity(usableBytes: Long, reservedBytes: Long, incomingBytes: Long): Boolean =
+            usableBytes >= 0L && reservedBytes >= 0L && incomingBytes > 0L &&
+                incomingBytes <= usableBytes && reservedBytes <= usableBytes - incomingBytes &&
+                usableBytes - incomingBytes - reservedBytes >= MIN_FREE_SPACE_BYTES
+
         private fun uniqueDestination(dir: File, name: String): File {
             val dot = name.lastIndexOf('.')
             var candidate = File(dir, name)
@@ -284,7 +306,7 @@ class WifiMusicUploadServer(
 
         private fun respond(output: BufferedOutputStream, status: Int, body: String, type: String = "text/plain; charset=utf-8") {
             val bytes = body.toByteArray(StandardCharsets.UTF_8)
-            val reason = when (status) { 200 -> "OK"; 201 -> "Created"; 400 -> "Bad Request"; 401 -> "Unauthorized"; 404 -> "Not Found"; 411 -> "Length Required"; 413 -> "Payload Too Large"; 415 -> "Unsupported Media Type"; 431 -> "Request Header Fields Too Large"; 503 -> "Service Unavailable"; else -> "Internal Server Error" }
+            val reason = when (status) { 200 -> "OK"; 201 -> "Created"; 400 -> "Bad Request"; 401 -> "Unauthorized"; 404 -> "Not Found"; 411 -> "Length Required"; 413 -> "Payload Too Large"; 415 -> "Unsupported Media Type"; 431 -> "Request Header Fields Too Large"; 503 -> "Service Unavailable"; 507 -> "Insufficient Storage"; else -> "Internal Server Error" }
             output.write("HTTP/1.1 $status $reason\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
             output.write(bytes); output.flush()
         }
@@ -319,7 +341,7 @@ fun WifiMusicUploadSheet(onDismiss: () -> Unit, onUploaded: (File) -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text("컴퓨터에서 업로드", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "같은 Wi-Fi에 연결한 컴퓨터 브라우저에서 음악을 보내면 보관함에 바로 담깁니다",
+                        "신뢰하는 동일 Wi-Fi에서만 사용하세요. HTTP라 주소 토큰과 전송 파일이 암호화되지 않아 같은 네트워크 이용자에게 노출될 수 있습니다.",
                         color = Muted,
                         fontSize = 11.sp,
                         lineHeight = 16.sp,
@@ -355,7 +377,7 @@ fun WifiMusicUploadSheet(onDismiss: () -> Unit, onUploaded: (File) -> Unit) {
                     }
                 }
                 Text(
-                    "주소에는 이번 세션 토큰이 들어 있습니다. 믿을 수 있는 컴퓨터에만 공유하고, 끝나면 서버를 중지하세요.",
+                    "HTTP 연결은 암호화되지 않습니다. 토큰과 파일이 네트워크에서 노출될 수 있으므로 본인이 신뢰하는 동일 Wi-Fi에서만 사용하고 주소를 믿을 수 있는 기기에만 공유하세요. 완료 후 서버를 중지하세요.",
                     color = Muted,
                     fontSize = 10.sp,
                     lineHeight = 15.sp
@@ -367,7 +389,9 @@ fun WifiMusicUploadSheet(onDismiss: () -> Unit, onUploaded: (File) -> Unit) {
                     fontSize = 11.5.sp,
                     lineHeight = 17.sp
                 )
-                Button(enabled = !starting, onClick = {
+                GlassPill(
+                    onClick = {
+                    if (starting) return@GlassPill
                     starting = true; error = null
                     scope.launch(Dispatchers.IO) {
                         try {
@@ -402,14 +426,17 @@ fun WifiMusicUploadSheet(onDismiss: () -> Unit, onUploaded: (File) -> Unit) {
                     }
                 },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Accent,
-                        contentColor = Color(0xFF06070C),
-                        disabledContainerColor = Color.White.copy(alpha = 0.08f),
-                        disabledContentColor = Muted
+                    emphasized = !starting,
+                    enabled = !starting
+                ) {
+                    Text(
+                        if (starting) "시작 중…" else "업로드 세션 시작",
+                        color = if (!starting) Color(0xFF06070C) else Muted,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
-                ) { Text(if (starting) "시작 중…" else "업로드 세션 시작", fontSize = 12.5.sp, fontWeight = FontWeight.Bold) }
+                }
             }
             error?.let { message -> Text(message, color = Color(0xFFFF8A96), fontSize = 11.5.sp, lineHeight = 16.sp) }
             if (uploaded.isNotEmpty()) {

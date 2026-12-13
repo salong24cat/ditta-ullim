@@ -20,7 +20,8 @@ data class Station(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val url: String,
-    val permissionConfirmed: Boolean = false
+    val permissionConfirmed: Boolean = false,
+    val isFavorite: Boolean = false
 )
 
 data class FtpServer(
@@ -105,7 +106,8 @@ class AppStorage(context: Context) {
                 id = item.optString("id", UUID.randomUUID().toString()),
                 name = item.optString("name"),
                 url = item.optString("url"),
-                permissionConfirmed = item.optBoolean("permissionConfirmed", false)
+                permissionConfirmed = item.optBoolean("permissionConfirmed", false),
+                isFavorite = item.optBoolean("isFavorite", false)
             )
         }
         val ftpServers = root.optJSONArray("ftpServers").asList { item ->
@@ -174,6 +176,7 @@ class AppStorage(context: Context) {
                         .put("name", station.name)
                         .put("url", station.url)
                         .put("permissionConfirmed", station.permissionConfirmed)
+                        .put("isFavorite", station.isFavorite)
                 )
             }
         }

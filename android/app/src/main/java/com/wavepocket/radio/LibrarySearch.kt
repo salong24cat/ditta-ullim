@@ -7,7 +7,7 @@ internal fun filterTracksForSearch(tracks: List<LocalTrack>, query: String): Lis
     if (needle.isBlank()) return tracks
     return tracks.filter { track ->
         val uriName = track.uri.substringAfterLast('/').substringAfterLast(':')
-        listOf(track.title, track.artist, track.fileName, uriName)
+        listOf(track.title, track.artist, track.album, track.fileName, uriName)
             .any { it.lowercase(Locale.ROOT).contains(needle) }
     }
 }

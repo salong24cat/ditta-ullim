@@ -44,6 +44,21 @@ class ListeningReceiptTest {
     }
 
     @Test
+    fun filtersCustomRangeWithInclusiveStartAndExclusiveEnd() {
+        val before = entry("시작 전", "테스트", 1, offsetMinutes = -1)
+        val atStart = entry("시작 경계", "테스트", 2)
+        val atEnd = entry("종료 경계", "테스트", 3, offsetMinutes = 30)
+
+        val filtered = listeningEntriesInRange(
+            listOf(before, atStart, atEnd),
+            startInclusiveMs = now,
+            endExclusiveMs = now + 30 * 60_000L
+        )
+
+        assertEquals(listOf("시작 경계"), filtered.map { it.title })
+    }
+
+    @Test
     fun ignoresZeroLengthSegments() {
         val empty = ListeningEntry("무음", "테스트", false, now, 0L)
         assertTrue(aggregateListening(listOf(empty), null, 10).isEmpty())
@@ -95,15 +110,15 @@ class ListeningReceiptTest {
     }
 
     @Test
-    fun shareTextListsRanksAndTotal() {
+    fun receiptEntriesRemainRankedByListeningTimeForImageRendering() {
         val aggregates = listOf(
-            ListeningAggregate("밤편지", "아이유", false, 2, 7 * 60_000L),
-            ListeningAggregate("KBS 1FM", "", true, 1, 90 * 60_000L)
+            entry("밤편지", "아이유", 7),
+            entry("KBS 1FM", "", 90, station = true)
         )
-        val text = buildReceiptShareText("디따울림 청취 영수증 · 이번 달", aggregates, 97 * 60_000L)
-        assertTrue(text.contains("1. 밤편지 · 아이유"))
-        assertTrue(text.contains("2. KBS 1FM (라디오)"))
-        assertTrue(text.contains("총 1시간 37분"))
+        val ranked = aggregateListening(aggregates, sinceMs = null, limit = 20)
+        assertEquals("KBS 1FM", ranked.first().title)
+        assertEquals(90 * 60_000L, ranked.first().listenedMs)
+        assertEquals("밤편지", ranked.last().title)
     }
 
     @Test

@@ -18,23 +18,29 @@ class PlaybackVolumeTest {
     }
 
     @Test
-    fun streamStepIsShownAsTheSameFractionThePhoneUses() {
-        assertEquals(0f, streamVolumeFraction(0, 15), 0f)
-        assertEquals(1f, streamVolumeFraction(15, 15), 0f)
-        assertEquals(0.5f, streamVolumeFraction(5, 10), 0f)
+    fun convertsNormalizedSliderToDeviceVolumeAcrossFullRange() {
+        assertEquals(2, deviceVolumeFromNormalized(0f, 2, 18))
+        assertEquals(10, deviceVolumeFromNormalized(0.5f, 0, 20))
+        assertEquals(20, deviceVolumeFromNormalized(1f, 0, 20))
     }
 
     @Test
-    fun sliderValueLandsOnTheNearestStreamStep() {
-        assertEquals(8, streamVolumeIndex(0.5f, 15))
-        assertEquals(15, streamVolumeIndex(1.4f, 15))
-        assertEquals(0, streamVolumeIndex(-0.2f, 15))
-        assertEquals(4, streamVolumeIndex(0.4f, 10))
+    fun convertsDeviceVolumeBackAndHonoursMute() {
+        assertEquals(0.1875f, normalizedVolumeFromDevice(5, 2, 18)!!, 0f)
+        assertEquals(0f, normalizedVolumeFromDevice(10, 0, 20, muted = true)!!, 0f)
+        assertEquals(1f, normalizedVolumeFromDevice(30, 0, 20)!!, 0f)
     }
 
     @Test
-    fun outputWithoutStreamStepsStaysSilent() {
-        assertEquals(0f, streamVolumeFraction(3, 0), 0f)
-        assertEquals(0, streamVolumeIndex(0.6f, 0))
+    fun invalidDeviceRangeIsNotPresentedAsAWorkingVolumeControl() {
+        assertEquals(null, deviceVolumeFromNormalized(0.5f, 4, 4))
+        assertEquals(null, normalizedVolumeFromDevice(4, 4, 4))
+    }
+
+    @Test
+    fun streamMusicConversionsUseSystemSteps() {
+        assertEquals(5, systemMusicVolumeFromNormalized(0.35f, maxVolume = 15))
+        assertEquals(0.33333334f, normalizedSystemMusicVolume(currentVolume = 5, maxVolume = 15)!!, 0.000001f)
+        assertEquals(null, normalizedSystemMusicVolume(currentVolume = 0, maxVolume = 0))
     }
 }

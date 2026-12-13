@@ -61,22 +61,6 @@ internal fun formatListeningDuration(milliseconds: Long): String {
     }
 }
 
-internal fun buildReceiptShareText(heading: String, aggregates: List<ListeningAggregate>, totalMs: Long): String {
-    val builder = StringBuilder(heading)
-    aggregates.forEachIndexed { index, item ->
-        builder.append('\n')
-        builder.append(index + 1).append(". ").append(item.title)
-        if (item.artist.isNotBlank()) builder.append(" · ").append(item.artist)
-        if (item.isStation) builder.append(" (라디오)")
-        builder.append(" — ").append(formatListeningDuration(item.listenedMs))
-        builder.append(" / ").append(item.playCount).append("회")
-    }
-    builder.append("\n\n총 ")
-    builder.append(formatListeningDuration(totalMs))
-    builder.append(" · 디따울림")
-    return builder.toString()
-}
-
 internal fun monthStartMillis(nowMs: Long): Long {
     val calendar = Calendar.getInstance()
     calendar.timeInMillis = nowMs
@@ -86,6 +70,14 @@ internal fun monthStartMillis(nowMs: Long): Long {
     calendar.set(Calendar.SECOND, 0)
     calendar.set(Calendar.MILLISECOND, 0)
     return calendar.timeInMillis
+}
+
+internal fun listeningEntriesInRange(
+    entries: List<ListeningEntry>,
+    startInclusiveMs: Long,
+    endExclusiveMs: Long
+): List<ListeningEntry> = entries.filter { entry ->
+    entry.startedAtMs >= startInclusiveMs && entry.startedAtMs < endExclusiveMs
 }
 
 internal fun encodeListeningEntry(entry: ListeningEntry): String = listOf(
@@ -142,23 +134,35 @@ private fun unescapeListeningField(value: String): String {
 /** Keeps the play log in SharedPreferences; the log never leaves the device unless shared. */
 class ListeningReceiptStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(LISTENING_RECEIPT_PREFS, Context.MODE_PRIVATE)
+    private val lock = Any()
+    private var generation = 0L
 
-    fun entries(): List<ListeningEntry> {
+    fun generationToken(): Long = synchronized(lock) { generation }
+
+    fun entries(): List<ListeningEntry> = synchronized(lock) { readEntriesLocked() }
+
+    private fun readEntriesLocked(): List<ListeningEntry> {
         val raw = runCatching { prefs.getString(LISTENING_ENTRIES_KEY, null) }.getOrNull()
         if (raw.isNullOrBlank()) return emptyList()
         return raw.split('\n').mapNotNull(::decodeListeningEntry)
     }
 
-    fun record(entry: ListeningEntry) {
+    fun record(entry: ListeningEntry, expectedGeneration: Long? = null) {
         if (entry.listenedMs < MIN_RECORDED_LISTENING_MS) return
-        val updated = (entries() + entry).takeLast(MAX_STORED_LISTENING_ENTRIES)
-        runCatching {
-            prefs.edit().putString(LISTENING_ENTRIES_KEY, updated.joinToString("\n", transform = ::encodeListeningEntry)).apply()
+        synchronized(lock) {
+            if (expectedGeneration != null && expectedGeneration != generation) return
+            val updated = (readEntriesLocked() + entry).takeLast(MAX_STORED_LISTENING_ENTRIES)
+            runCatching {
+                prefs.edit().putString(LISTENING_ENTRIES_KEY, updated.joinToString("\n", transform = ::encodeListeningEntry)).apply()
+            }
         }
     }
 
     fun clear() {
-        runCatching { prefs.edit().remove(LISTENING_ENTRIES_KEY).apply() }
+        synchronized(lock) {
+            generation += 1
+            runCatching { prefs.edit().remove(LISTENING_ENTRIES_KEY).apply() }
+        }
     }
 }
 

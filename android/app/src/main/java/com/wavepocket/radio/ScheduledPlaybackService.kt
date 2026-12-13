@@ -1,21 +1,26 @@
 package com.wavepocket.radio
 
 import android.app.PendingIntent
-import android.content.Context
 import android.content.Intent
-import android.media.AudioDeviceCallback
-import android.media.AudioDeviceInfo
-import android.media.AudioManager
 import androidx.media3.cast.CastPlayer
+import androidx.media3.cast.RemoteCastPlayer
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.PlayerTransferState
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -25,31 +30,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 class ScheduledPlaybackService : MediaSessionService() {
     private var castPlayer: CastPlayer? = null
-    private var localPlayer: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var sleepTimerJob: Job? = null
-
-    private val audioManager: AudioManager by lazy {
-        getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    }
-
-    /**
-     * The phone's speaker, a Bluetooth speaker, a USB DAC or wired headphones were plugged in or
-     * removed. Android moves the output itself, but ExoPlayer can stay stuck on the previous route
-     * (silent speaker) or keep a volume left behind by an interrupted fade, so both are re-asserted.
-     */
-    private val deviceCallback = object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = onOutputRouteChanged()
-
-        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = onOutputRouteChanged()
-    }
+    private var reconnectJob: Job? = null
+    private var stableJob: Job? = null
+    private var reconnectAttempts = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -61,45 +52,120 @@ class ScheduledPlaybackService : MediaSessionService() {
             .setUserAgent(RADIO_USER_AGENT)
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(DefaultDataSource.Factory(this, httpDataSourceFactory))
-        val player = ExoPlayer.Builder(this)
+        ListeningAudioSettings.load(this)
+        val renderers = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(ListeningAudioProcessor()))
+                    .build()
+            }
+        }
+        val localPlayer = ExoPlayer.Builder(this, renderers)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setHandleAudioBecomingNoisy(true)
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
             .apply {
-                // The listener's level is the phone's music stream, so the player itself only runs
-                // the crossfade gain. Starting it at a stored fraction made the app noticeably
-                // quieter than every other player on the phone.
                 volume = 1f
-                setAudioAttributes(playbackAudioAttributes(), true)
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                        .build(),
+                    true
+                )
             }
-        localPlayer = player
         castPlayer = CastPlayer.Builder(this)
-            .setLocalPlayer(player)
+            .setLocalPlayer(localPlayer)
+            .setTransferCallback { sourcePlayer, targetPlayer ->
+                if (targetPlayer is RemoteCastPlayer && sourcePlayer.mediaItemCount > CAST_QUEUE_BATCH_SIZE) {
+                    // Cast's load message has a 512 KiB ceiling. Let the activity rebuild a
+                    // playable queue as small insertions after the route becomes active.
+                    PlayerTransferState.fromPlayer(sourcePlayer)
+                        .buildUpon()
+                        .setMediaItems(emptyList())
+                        .setCurrentMediaItemIndex(0)
+                        .setCurrentPosition(0L)
+                        .build()
+                        .setToPlayer(targetPlayer)
+                } else {
+                    CastPlayer.TransferCallback.DEFAULT.transferState(sourcePlayer, targetPlayer)
+                }
+            }
             .build()
-        player.addListener(object : Player.Listener {
-            override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                attachEqualizer(audioSessionId)
+        castPlayer?.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                reconnectJob?.cancel()
+                stableJob?.cancel()
+                reconnectAttempts = 0
             }
 
-            // The session id is often only final once the first audio track exists; retry here.
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady) reconnectJob?.cancel()
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) attachEqualizer(player.audioSessionId)
+                if (playbackState == Player.STATE_READY) {
+                    stableJob?.cancel()
+                    stableJob = serviceScope.launch {
+                        delay(30_000L)
+                        reconnectAttempts = 0
+                    }
+                } else {
+                    stableJob?.cancel()
+                }
             }
 
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) attachEqualizer(player.audioSessionId)
+            override fun onPlayerError(error: PlaybackException) {
+                val player = castPlayer ?: return
+                val mediaId = player.currentMediaItem?.mediaId ?: return
+                if (!mediaId.startsWith("station:")) return
+                if (error.errorCode !in setOf(
+                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+                        PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+                        PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+                    )) return
+                reconnectJob?.cancel()
+                val waitMs = radioReconnectDelayMs(reconnectAttempts++)
+                reconnectJob = serviceScope.launch {
+                    delay(waitMs)
+                    if (player.currentMediaItem?.mediaId == mediaId && player.playWhenReady) {
+                        player.prepare()
+                        player.play()
+                    }
+                }
             }
         })
-        // Some devices create the audio session late (or recreate it after a route change), so keep
-        // asking for a while while the equalizer is switched on.
-        serviceScope.launch {
-            while (isActive) {
-                delay(1_500)
-                if (AudioEqualizerManager.needsAttach) attachEqualizer(localPlayer?.audioSessionId ?: 0)
+        localPlayer.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                ListeningAudioSettings.audioSessionId = audioSessionId
+                if (audioSessionId != 0) {
+                    AudioEqualizerManager.attach(this@ScheduledPlaybackService, audioSessionId)
+                }
             }
-        }
-        runCatching { audioManager.registerAudioDeviceCallback(deviceCallback, null) }
+        })
+        localPlayer.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioInputFormatChanged(
+                eventTime: AnalyticsListener.EventTime,
+                format: Format,
+                decoderReuseEvaluation: DecoderReuseEvaluation?
+            ) {
+                AudioPipelineDiagnostics.onAudioInputFormatChanged(format)
+            }
+
+            override fun onAudioDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long
+            ) {
+                AudioPipelineDiagnostics.onAudioDecoderInitialized(decoderName)
+            }
+        })
         val sessionActivity = PendingIntent.getActivity(
             this,
             0,
@@ -110,30 +176,6 @@ class ScheduledPlaybackService : MediaSessionService() {
             .setSessionActivity(sessionActivity)
             .build()
         restoreSleepTimer()
-    }
-
-    private fun playbackAudioAttributes(): AudioAttributes =
-        AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-            .build()
-
-    private fun attachEqualizer(audioSessionId: Int) {
-        if (audioSessionId <= 0) return
-        runCatching { AudioEqualizerManager.attach(this, audioSessionId) }
-    }
-
-    private fun onOutputRouteChanged() {
-        val player = localPlayer ?: return
-        runCatching { player.setAudioAttributes(playbackAudioAttributes(), true) }
-        // Volume belongs to the phone's music stream; only a crossfade gain left at 0 is repaired.
-        if (runCatching { player.volume }.getOrDefault(1f) <= 0.02f) {
-            runCatching { player.volume = 1f }
-        }
-        if (player.playWhenReady && player.playbackState == Player.STATE_READY) {
-            runCatching { player.play() }
-        }
-        attachEqualizer(runCatching { player.audioSessionId }.getOrDefault(0))
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -163,6 +205,7 @@ class ScheduledPlaybackService : MediaSessionService() {
             val stationUrl = intent.getStringExtra(EXTRA_STATION_URL)
             if (!stationUrl.isNullOrBlank()) {
                 val item = MediaItem.Builder()
+                    .setMediaId("station:scheduled:${stationUrl.hashCode()}")
                     .setUri(stationUrl)
                     .setMediaMetadata(
                         MediaMetadata.Builder()
@@ -185,7 +228,8 @@ class ScheduledPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         sleepTimerJob?.cancel()
-        runCatching { audioManager.unregisterAudioDeviceCallback(deviceCallback) }
+        reconnectJob?.cancel()
+        stableJob?.cancel()
         serviceScope.cancel()
         AudioEqualizerManager.detach()
         mediaSession?.let { session ->
@@ -194,7 +238,6 @@ class ScheduledPlaybackService : MediaSessionService() {
         }
         mediaSession = null
         castPlayer = null
-        localPlayer = null
         super.onDestroy()
     }
 

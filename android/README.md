@@ -21,7 +21,7 @@
 - 방송국 분류: 방송국마다 장르·국가·썸네일 HTTPS 주소를 저장하고, 라디오 탭에서 장르·국가로 목록을 걸러 봅니다.
 - 라디오 녹음: 듣고 있는 인터넷 라디오를 MP3/AAC로 바로 녹음하고 파일로 내보냅니다.
 - 자동 무드 큐: 시간대(아침·오후·밤)와 곡 태그를 비교해 지금 듣기 좋은 순서를 만들고, 최근 24시간 들은 곡은 뒤로 배치합니다.
-- Telegram 선택 가져오기: Saved Messages의 오디오를 검색·선택해 여러 곡을 한 번에 가져옵니다.
+- Telegram 선택 가져오기: Saved Messages의 오디오를 검색·선택해 여러 곡을 한 번에 가져옵니다. 대량 가져오기는 전경 서비스 대기열에서 이어져 창을 닫아도 계속되고, 진행 상황과 취소는 알림에서 다룹니다.
 - 취침 타이머: 15·30·45·60·90분 프리셋, 남은 시간 표시와 취소
 - FTP/FTPS: 서버 파일 탐색 및 앱 캐시를 이용한 재생
 - Telegram Saved Messages: 사용자가 등록한 Telegram API ID/Hash로 저장 메시지의 오디오 가져오기
@@ -141,12 +141,20 @@
 - **방송국 필터**: 라디오 탭의 기본 Material 입력칸 두 개를 글래스 필터 칸(지우기 버튼 포함)으로 바꾸고, 필터가 걸리면 머리말 개수를 `걸러진 수/전체`로 보여 줍니다. `filterStations(stations, 검색어, 장르, 국가)` 호출과 정렬은 그대로입니다.
 - **방송국 등록·수정**: 시스템 3단계 대신 글래스 시트 하나에서 이름·스트림 주소·장르·국가·썸네일 주소를 모두 편집합니다. 수정 시트에는 현재 썸네일 미리보기를 두고, 권한 확인 체크는 글래스 체크 행으로 바꿨습니다. URL을 바꾸면 권한 확인이 풀리는 기존 동작과 저장 콜백 인자 순서는 그대로입니다.
 - **예약 재생 방식**: 방송국 예약의 '즉시 재생 / 30초 페이드인' 선택을 시스템 목록 창에서 글래스 다이얼로그로 되돌렸습니다(선택 결과는 같은 `ScheduledPlay.fadeInSeconds`).
-- **Telegram 선택 가져오기**: 기본 AlertDialog·Material 버튼·카드 목록을 글래스 시트로 다시 그렸습니다. 연결 상태 카드, 단계별 안내, 글래스 입력칸, 선택 개수와 '표시 항목 전체 선택', 일괄 진행 막대와 결과 로그, 곡별 선택 체크와 '가져오기' 필, '이전 메시지 더 불러오기'까지 한 흐름입니다. 다운로드·`onImport`·취소(`batchJob.cancel`)·보관함 유지 동작은 그대로입니다.
+- **Telegram 선택 가져오기**: 기본 AlertDialog·Material 버튼·카드 목록을 글래스 시트로 다시 그렸습니다. 연결 상태 카드, 단계별 안내, 글래스 입력칸, 선택 개수와 '표시 항목 전체 선택', 결과 로그, 곡별 선택 체크와 '가져오기' 필, '이전 메시지 더 불러오기'까지 한 흐름입니다. 곡별 다운로드·`onImport`·보관함 유지 동작은 그대로입니다.
+- **Telegram 대량 가져오기 대기열**: 여러 곡을 고르면 이제 전경 서비스 대기열(`TelegramBatchImportService`)에 넣고 시트는 바로 풀립니다. 남은 항목은 알림에서 진행 상황·취소를 보고, 창을 닫거나 앱이 재생성돼도 저장된 대기열에서 이어집니다. 시트에는 같은 결의 대기열 상태 행을 두었고, 알림의 강조색도 앱 기본 민트(0xFF2FE3B4)로 맞췄습니다.
 - **공통 부품**: 글래스 입력칸(`GlassField`), 필터 칸(`GlassFilterField`), 체크 행(`GlassCheckRow`)을 추가하고, `GlassPill`에 `enabled`를 더해 비활성 상태도 같은 결로 흐려집니다. 강조 버튼 글자는 어두운 잉크로 통일했습니다.
 - **플레이리스트 만들기·Wi-Fi 업로드 시작·폴더 전체 재생**: 남아 있던 머티리얼 버튼을 글래스 필로 바꿨습니다.
 - `LazyColumn`을 쓰는 시트는 `heightIn(max=…)` 안에서 스크롤합니다(Telegram 목록 300dp).
 - AndroidManifest.xml, FTP 다운로드 취소, 오디오 파이프라인 진단 정보는 손대지 않았습니다.
-- 정적 검증: `tools/kotlin_syntax_check.py`(Kotlin 124/124 파일), `tools/kotlin_import_check.py`(124개 파일 0문제), `tools/kotlin_local_function_order.py`(0문제). 실제 Gradle 빌드는 이 환경에 SDK가 없어 확인하지 못했습니다.
+
+같은 버전의 최신 원본(@큐 216개 단위 테스트·lint 통과본)을 기준으로 다시 합치면서 아래 서비스·엔진 변경도 그대로 포함했습니다.
+
+- **Telegram 대량 가져오기 전경 서비스**: 대기열(`TelegramBatchImportQueue`)·서비스(`TelegramBatchImportService`)·MediaStore 등록·보관함 반영(`AppStorage.addImportedTrack`)과 매니페스트의 `dataSync` 서비스 선언을 원본 그대로 유지했습니다. 진행 알림 문구·진행률·취소 동작은 바꾸지 않았고 강조색만 앱 팔레트에 맞췄습니다.
+- **반복 녹음 완료 반영**: 저장 상태 변경 리스너가 `drainCompletedRecordings`로 완료된 녹음을 한 번에 반영합니다.
+- **라디오 재생목록 해석**: M3U/PLS를 리다이렉트 반영 주소로 읽고, HTTP 오류·유효 주소 없음은 `PlaybackFailure`로 알립니다.
+- **Android Auto 탐색 트리**: `LibraryBrowseTree`로 앨범 묶음 노드를 만들어 미디어 탐색에 씁니다.
+- 정적 검증: `tools/kotlin_syntax_check.py`(Kotlin 129/129 파일), `tools/kotlin_import_check.py`(129개 파일 0문제), `tools/kotlin_local_function_order.py`(0문제). 실제 Gradle 빌드는 이 환경에 SDK가 없어 확인하지 못했습니다.
 
 ## 빌드
 

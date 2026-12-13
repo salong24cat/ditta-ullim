@@ -110,9 +110,12 @@ class RecurringRecordingService : android.app.Service() {
         val id = intent.getStringExtra(EXTRA_ID) ?: run { stopSelf(startId); return START_NOT_STICKY }
         val url = intent.getStringExtra(EXTRA_URL).orEmpty()
         val station = intent.getStringExtra(EXTRA_STATION) ?: "라디오"
-        val duration = intent.getIntExtra(EXTRA_DURATION, 0).coerceIn(1, 1440)
+        val duration = intent.getIntExtra(EXTRA_DURATION, 0)
         val stopAfter = intent.getBooleanExtra(EXTRA_STOP_AFTER, false)
-        if (url.isBlank() || duration == 0) { stopSelf(startId); return START_NOT_STICKY }
+        if (url.isBlank() || duration !in RecurringRecording.MIN_DURATION_MINUTES..RecurringRecording.MAX_DURATION_MINUTES) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (recorder != null) {
             report(this, id, "다른 예약 녹음이 진행 중이어서 이번 녹음을 시작하지 못했습니다.")
             return START_NOT_STICKY

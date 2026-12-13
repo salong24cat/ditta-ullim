@@ -210,6 +210,25 @@ class AppStorage(context: Context) {
         }
     }
 
+    /** Add a service-imported track without replacing unrelated state saved while the service ran. */
+    fun addImportedTrack(track: LocalTrack): LocalTrack = synchronized(AppStorageSync.lock) {
+        val current = load()
+        val match = current.tracks.firstOrNull { existing ->
+            existing.id == track.id || existing.uri == track.uri ||
+                (track.fileName.isNotBlank() && existing.fileName == track.fileName) ||
+                (existing.title == track.title && existing.artist == track.artist)
+        }
+        val stored = if (match == null) track else track.copy(id = match.id, isFavorite = match.isFavorite)
+        val tracks = if (match == null) current.tracks + stored else current.tracks.map { existing ->
+            if (existing.id == match.id) stored else existing
+        }
+        saveLocked(mergeCompletedRecordingTracks(current.copy(tracks = tracks), readCompletedTracksLocked()))
+        check(prefs.edit().remove(KEY_COMPLETED_RECORDINGS).commit()) {
+            "Could not acknowledge completed recordings"
+        }
+        stored
+    }
+
     fun removeMorningAlarm(id: String) {
         synchronized(AppStorageSync.lock) {
             val latest = load()

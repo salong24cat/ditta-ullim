@@ -1114,10 +1114,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         val prefs = context.getSharedPreferences("wavepocket", Context.MODE_PRIVATE)
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == "state") {
-                val storedAlarms = storage.load().morningAlarms
-                if (dataState.value.morningAlarms != storedAlarms) {
-                    dataState.value = dataState.value.copy(morningAlarms = storedAlarms)
-                }
+                dataState.value = storage.drainCompletedRecordings(storage.load())
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)

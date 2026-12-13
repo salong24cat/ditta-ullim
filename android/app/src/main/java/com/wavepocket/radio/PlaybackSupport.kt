@@ -51,6 +51,9 @@ internal suspend fun resolveRadioPlaylistUrl(rawUrl: String): String {
                 connection.readTimeout = 8_000
                 connection.instanceFollowRedirects = true
                 connection.setRequestProperty("User-Agent", RADIO_USER_AGENT)
+                val response = connection.responseCode
+                if (response !in 200..299) throw PlaybackFailure("라디오 재생목록 응답 오류: HTTP $response")
+                val effectivePlaylistUrl = connection.url.toString()
                 connection.inputStream.bufferedReader().use { reader ->
                     val buffer = CharArray(8_192)
                     val text = StringBuilder()
@@ -59,12 +62,13 @@ internal suspend fun resolveRadioPlaylistUrl(rawUrl: String): String {
                         if (count < 0) break
                         text.append(buffer, 0, count)
                     }
-                    parseRadioPlaylistCandidate(text.toString(), rawUrl, type) ?: rawUrl
+                    parseRadioPlaylistCandidate(text.toString(), effectivePlaylistUrl, type)
+                        ?: throw PlaybackFailure("라디오 재생목록에서 유효한 HTTP 스트림 주소를 찾을 수 없습니다.")
                 }
             } finally {
                 runCatching { connection.disconnect() }
             }
-        }.getOrDefault(rawUrl)
+        }.getOrElse { throw PlaybackFailure(it.message ?: "라디오 재생목록을 읽지 못했습니다.") }
     }
 }
 

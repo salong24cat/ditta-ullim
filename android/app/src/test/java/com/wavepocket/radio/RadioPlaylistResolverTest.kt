@@ -14,6 +14,14 @@ class RadioPlaylistResolverTest {
     }
 
     @Test
+    fun resolvesRelativeEntriesAgainstRedirectedPlaylistLocation() {
+        assertEquals(
+            "https://cdn.example/lists/live/audio.aac",
+            parseRadioPlaylistCandidate("../live/audio.aac", "https://cdn.example/lists/current/index.m3u?token=x", RadioPlaylistType.M3U)
+        )
+    }
+
+    @Test
     fun parsesPlsFileEntriesCaseInsensitivelyAndByNumericIndex() {
         val pls = """[playlist]
             |Title2=Second
@@ -35,6 +43,12 @@ class RadioPlaylistResolverTest {
         assertNull(parseRadioPlaylistCandidate("javascript:alert(1)\nhttp:// bad url", "https://radio.example/list.m3u", RadioPlaylistType.M3U))
         assertNull(parseRadioPlaylistCandidate("File1=javascript:alert(1)\nFile2=%", "https://radio.example/list.pls", RadioPlaylistType.PLS))
         assertNull(parseRadioPlaylistCandidate("http://[", "not a URI", RadioPlaylistType.M3U))
+    }
+
+    @Test
+    fun playlistWithoutUsableHttpEntryHasNoCandidate() {
+        assertNull(parseRadioPlaylistCandidate("#EXTM3U\n\n", "https://radio.example/list.m3u", RadioPlaylistType.M3U))
+        assertNull(parseRadioPlaylistCandidate("File1=javascript:alert(1)", "https://radio.example/list.pls", RadioPlaylistType.PLS))
     }
 
     @Test

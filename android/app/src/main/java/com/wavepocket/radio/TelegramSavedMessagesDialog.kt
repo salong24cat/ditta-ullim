@@ -44,7 +44,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -280,35 +279,13 @@ internal fun TelegramSavedMessagesDialog(
                             onClick = {
                                 val batchItems = state.items.filter { it.messageId in selectedIds }
                                 if (batchItems.isNotEmpty()) {
+                                    TelegramBatchImportService.enqueue(context, batchItems)
                                     selectedIds = emptySet()
                                     batchProgress = 0
                                     batchTotal = batchItems.size
                                     batchResults = emptyList()
                                     localError = null
-                                    localMessage = ""
-                                    batchJob = scope.launch {
-                                        val outcomes = mutableListOf<String>()
-                                        batchItems.forEachIndexed { index, item ->
-                                            try {
-                                                val audioFile = client.downloadAudio(item, File(context.filesDir, "telegram-imports"))
-                                                val track = withContext(Dispatchers.IO) {
-                                                    readTrackMetadata(context, Uri.fromFile(audioFile)).copy(mimeType = item.mimeType.takeIf(String::isNotBlank))
-                                                }
-                                                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                                                onImport(track)
-                                                outcomes += "✓ ${track.title}"
-                                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                                throw cancelled
-                                            } catch (error: Exception) {
-                                                outcomes += "✗ ${item.title}: ${error.localizedMessage ?: "가져오기 실패"}"
-                                            }
-                                            batchProgress = index + 1
-                                            batchResults = outcomes.toList()
-                                        }
-                                        val succeeded = outcomes.count { it.startsWith("✓") }
-                                        localMessage = "일괄 가져오기 완료: $succeeded/${batchItems.size}개 성공"
-                                        batchJob = null
-                                    }
+                                    localMessage = "${batchItems.size}개 항목을 백그라운드 가져오기 대기열에 넣었습니다. 알림에서 진행 상황과 취소를 확인할 수 있습니다."
                                 }
                             },
                             modifier = Modifier.weight(1f),
@@ -323,32 +300,27 @@ internal fun TelegramSavedMessagesDialog(
                                 maxLines = 1
                             )
                         }
-                        if (batchJob != null) {
-                            TextButton(onClick = { batchJob?.cancel(); batchJob = null; localMessage = "취소됨 ($batchProgress/$batchTotal 처리, 완료 항목은 보관함에 유지됨)" }) {
-                                Text("취소", color = danger, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
                     }
-                    if (batchJob != null) {
-                        val fraction = if (batchTotal == 0) 0f else batchProgress.toFloat() / batchTotal.toFloat()
-                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .height(3.dp)
-                                    .background(Color.White.copy(alpha = 0.10f), RoundedCornerShape(2.dp))
-                            ) {
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                                        .height(3.dp)
-                                        .background(accent, RoundedCornerShape(2.dp))
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Text("$batchProgress/$batchTotal", color = accent, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                    if (batchTotal > 0) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp)
+                                .glass(shape = RoundedCornerShape(14.dp), tint = accent, tintAlpha = 0.06f, strokeAlpha = 0.18f)
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(Modifier.size(8.dp).background(accent, RoundedCornerShape(4.dp)))
+                            Spacer(Modifier.width(9.dp))
+                            Text(
+                                "백그라운드 가져오기 대기열 · $batchTotal개",
+                                color = TextPrimary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text("알림에서 진행·취소", color = Muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
                         }
-                        Text("이 화면이 열려 있는 동안 처리 중: $batchProgress/$batchTotal (백그라운드 지속 작업 아님)", color = Muted, fontSize = 10.sp, lineHeight = 14.sp, modifier = Modifier.padding(top = 4.dp))
                     }
                     batchResults.takeLast(8).forEach {
                         Text(it, fontSize = 10.5.sp, lineHeight = 15.sp, color = if (it.startsWith("✓")) accent else danger)

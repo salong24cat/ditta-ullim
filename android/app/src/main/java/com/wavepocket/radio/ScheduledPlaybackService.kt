@@ -295,14 +295,17 @@ class ScheduledPlaybackService : MediaLibraryService() {
                     return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_BAD_VALUE, params))
                 }
                 val data = AppStorage(this@ScheduledPlaybackService).load()
-                val all = when (parentId) {
-                    ROOT_ID -> listOf(folder(MUSIC_ID, "내 음악"), folder(RADIO_ID, "라디오"))
-                    MUSIC_ID -> data.tracks.mapNotNull { track ->
-                        track.uri.takeIf(String::isNotBlank)?.let { uri ->
-                            playable("$TRACK_PREFIX${track.id}", uri, track.title, track.artist, track.album)
-                        }
+                val all = when {
+                    parentId == ROOT_ID -> listOf(folder(MUSIC_ID, "내 음악"), folder(RADIO_ID, "라디오"))
+                    parentId == MUSIC_ID || LibraryBrowseTree.isNodeId(parentId) -> LibraryBrowseTree.children(
+                        data.tracks, parentId, MUSIC_ID, TRACK_PREFIX
+                    ).mapNotNull { node ->
+                        if (node.isFolder) folder(node.id, node.title)
+                        else data.tracks.firstOrNull { TRACK_PREFIX + it.id == node.id }
+                            ?.takeIf { isTrackUriAvailable(it.uri) }
+                            ?.let { playable(node.id, it.uri, it.title, it.artist, it.album) }
                     }
-                    RADIO_ID -> data.stations.filter(::isPermittedStation).map { station ->
+                    parentId == RADIO_ID -> data.stations.filter(::isPermittedStation).map { station ->
                         playable("$STATION_PREFIX${station.id}", station.url, station.name, "라디오")
                     }
                     else -> emptyList()
@@ -335,7 +338,14 @@ class ScheduledPlaybackService : MediaLibraryService() {
                 startPositionMs: Long
             ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
                 val resolved = mediaItems.mapNotNull { requested ->
-                    browserItem(requested.mediaId) ?: if (requested.mediaId.startsWith(TRACK_PREFIX) || requested.mediaId.startsWith(STATION_PREFIX)) null else requested
+                    val resolvedBrowserItem = browserItem(requested.mediaId)
+                    when {
+                        resolvedBrowserItem?.mediaMetadata?.isBrowsable == true -> null
+                        resolvedBrowserItem != null -> resolvedBrowserItem
+                        requested.mediaId.startsWith(TRACK_PREFIX) || requested.mediaId.startsWith(STATION_PREFIX) ||
+                            LibraryBrowseTree.isNodeId(requested.mediaId) -> null
+                        else -> requested
+                    }
                 }
                 return if (resolved.isEmpty() || resolved.size != mediaItems.size) {
                     Futures.immediateFailedFuture(IllegalArgumentException("Unknown or unauthorized browser item"))
@@ -372,7 +382,7 @@ class ScheduledPlaybackService : MediaLibraryService() {
         val data = AppStorage(this).load()
         return when {
             mediaId.startsWith(TRACK_PREFIX) -> data.tracks.firstOrNull { it.id == mediaId.removePrefix(TRACK_PREFIX) }
-                ?.takeIf { it.uri.isNotBlank() }
+                ?.takeIf { isTrackUriAvailable(it.uri) }
                 ?.let { playable(mediaId, it.uri, it.title, it.artist, it.album) }
             mediaId.startsWith(STATION_PREFIX) -> data.stations.firstOrNull { it.id == mediaId.removePrefix(STATION_PREFIX) }
                 ?.takeIf(::isPermittedStation)
@@ -380,7 +390,19 @@ class ScheduledPlaybackService : MediaLibraryService() {
             mediaId == ROOT_ID -> folder(ROOT_ID, "디따울림")
             mediaId == MUSIC_ID -> folder(MUSIC_ID, "내 음악")
             mediaId == RADIO_ID -> folder(RADIO_ID, "라디오")
+            LibraryBrowseTree.isNodeId(mediaId) -> LibraryBrowseTree.nodeTitle(data.tracks, mediaId)?.let { folder(mediaId, it) }
             else -> null
+        }
+    }
+
+    private fun isTrackUriAvailable(rawUri: String): Boolean {
+        if (rawUri.isBlank()) return false
+        val uri = android.net.Uri.parse(rawUri)
+        return when (uri.scheme?.lowercase()) {
+            "file" -> runCatching { java.io.File(uri.path.orEmpty()).isFile && java.io.File(uri.path.orEmpty()).canRead() }.getOrDefault(false)
+            "content" -> runCatching { contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false }.getOrDefault(false)
+            "http", "https", "smb" -> true
+            else -> false
         }
     }
 

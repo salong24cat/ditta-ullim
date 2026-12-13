@@ -78,6 +78,7 @@
         </receiver>
         <receiver android:name=".NowPlayingWidgetActionReceiver" android:exported="false" />
         <service android:name=".RecurringRecordingService" android:foregroundServiceType="dataSync" android:exported="false" />
+        <service android:name=".TelegramBatchImportService" android:foregroundServiceType="dataSync" android:exported="false" />
         <service
             android:name=".ScheduledPlaybackService"
             android:foregroundServiceType="mediaPlayback"

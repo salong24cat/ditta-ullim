@@ -1188,7 +1188,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
     var showTelegramDialog by remember { mutableStateOf(false) }
     var showNewPlaylist by remember { mutableStateOf(false) }
     var showStationPicker by remember { mutableStateOf(false) }
-    var stationFadePrompt by remember { mutableStateOf<Pair<Station, Long>?>(null) }
+    var stationFadePrompt by remember { mutableStateOf<Pair<Station, Pair<Int, Int>>?>(null) }
     var showRecurringStationPicker by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(storage.recoveryWarning) {
@@ -1432,7 +1432,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
     }
 
     fun requestStationSchedule(station: Station, hour: Int, minute: Int) {
-        stationFadePrompt = station to nextOccurrence(hour, minute)
+        stationFadePrompt = station to (hour to minute)
     }
 
     fun persistMorningAlarm(item: MorningAlarm) {
@@ -3176,7 +3176,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             }
         )
     }
-    stationFadePrompt?.let { (station, at) ->
+    stationFadePrompt?.let { (station, time) ->
         AlertDialog(
             onDismissRequest = { stationFadePrompt = null },
             containerColor = GlassDialogBase,
@@ -3200,7 +3200,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                                         ScheduledPlay(
                                             stationId = station.id,
                                             stationName = station.name,
-                                            atMillis = at,
+                                            atMillis = nextOccurrence(time.first, time.second),
                                             fadeInSeconds = seconds
                                         )
                                     )

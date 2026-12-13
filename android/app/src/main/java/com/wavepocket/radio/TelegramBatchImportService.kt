@@ -23,10 +23,11 @@ internal class TelegramBatchImportService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL) {
             cancelling = true
-            persist(emptyList()); prefs.edit().remove(KEY_COMPLETED).commit()
+            synchronized(QUEUE_LOCK) { persist(emptyList()); prefs.edit().remove(KEY_COMPLETED).commit() }
             stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(startId)
             return START_NOT_STICKY
         }
+        cancelling = false
         startForeground(notificationId, notification("Telegram 가져오기 준비 중", 0, 0, true))
         val incoming = intent?.getStringExtra(EXTRA_ITEMS)?.let(TelegramBatchImportQueue::decode).orEmpty()
         if (incoming.isNotEmpty()) mergeAndPersist(incoming)
@@ -56,7 +57,7 @@ internal class TelegramBatchImportService : Service() {
                 }.getOrDefault(false) } == true
             if (alreadyStored) {
                 completed += item.messageId
-                prefs.edit().putString(KEY_COMPLETED, completed.joinToString(",")).commit()
+                synchronized(QUEUE_LOCK) { prefs.edit().putString(KEY_COMPLETED, completed.joinToString(",")).commit() }
                 done++
                 continue
             }
@@ -67,7 +68,7 @@ internal class TelegramBatchImportService : Service() {
                 try {
                     val source = client.downloadAudio(item, File(filesDir, "telegram-imports"))
                     publish(source, item)
-                    source.delete()
+                    // Keep the downloaded source intact: it may be reused by Telegram/cache callers.
                     copied = true
                 } catch (e: CancellationException) { throw e }
                 catch (e: Throwable) { failure = e; delay((1000L + attempt * 500L).coerceAtMost(8000L)) }
@@ -75,7 +76,7 @@ internal class TelegramBatchImportService : Service() {
             if (cancelling) break
             if (copied) {
                 completed += item.messageId
-                prefs.edit().putString(KEY_COMPLETED, completed.joinToString(",")).commit()
+                synchronized(QUEUE_LOCK) { prefs.edit().putString(KEY_COMPLETED, completed.joinToString(",")).commit() }
                 done++
             }
             update(if (copied) "가져옴: ${item.title}" else "실패: ${item.title} — ${failure?.localizedMessage ?: "오류"}", done, items.size, true)
@@ -84,7 +85,13 @@ internal class TelegramBatchImportService : Service() {
         items = load()
         done = TelegramBatchImportQueue.completedCount(items, completed)
         if (!cancelling && items.isNotEmpty() && done >= items.size) {
-            persist(emptyList()); prefs.edit().remove(KEY_COMPLETED).commit()
+            val cleared = synchronized(QUEUE_LOCK) {
+                val latest = load()
+                if (TelegramBatchImportQueue.completedCount(latest, completed) >= latest.size) {
+                    persist(emptyList()); prefs.edit().remove(KEY_COMPLETED).commit(); true
+                } else false
+            }
+            if (!cleared) { update("새 항목 대기 중", done, items.size, true); stopSelf(startId); return }
             update("가져오기 완료 ($done/${items.size}) — 음악 폴더에서 확인하세요", done, items.size, false)
             delay(5000)
         } else if (!cancelling && items.isNotEmpty()) {
@@ -96,36 +103,83 @@ internal class TelegramBatchImportService : Service() {
 
     private fun publish(source: File, item: TelegramAudioItem) {
         val resolver = contentResolver
-        val values = android.content.ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, safeName(item.fileName, item.messageId))
-            put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType.ifBlank { "audio/*" })
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "Music/Ditta Ullim")
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
-            ?: error("MediaStore에 항목을 만들지 못했습니다")
-        try {
-            resolver.openOutputStream(uri, "w")!!.use { out -> source.inputStream().use { it.copyTo(out) } }
-            values.clear(); values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            val metadata = runCatching { readTrackMetadata(this, uri) }.getOrElse {
-                LocalTrack(uri = uri.toString(), title = item.title, artist = item.performer.ifBlank { "알 수 없는 아티스트" })
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val displayName = TelegramBatchImportQueue.mediaStoreDisplayName(item)
+
+        // Recover a row created before process death rather than inserting another visible copy.
+        val existingUri = runCatching { findMediaStoreUri(collection, displayName) }.getOrNull()
+        if (existingUri != null) {
+            val complete = runCatching {
+                resolver.openFileDescriptor(existingUri, "r")?.use { descriptor ->
+                    source.length() > 0L && descriptor.statSize == source.length()
+                } ?: false
+            }.getOrDefault(false)
+            if (complete) {
+                registerTrack(existingUri, item)
+                return
             }
-            AppStorage(this).addImportedTrack(metadata.copy(
-                id = telegramTrackId(item),
-                uri = uri.toString(),
-                title = item.title.ifBlank { metadata.title },
-                artist = item.performer.ifBlank { metadata.artist },
-                mimeType = item.mimeType.takeIf(String::isNotBlank) ?: metadata.mimeType,
-                fileName = safeName(item.fileName, item.messageId)
-            ))
-        } catch (e: Throwable) { resolver.delete(uri, null, null); throw e }
+            resolver.delete(existingUri, null, null)
+        }
+
+        val values = android.content.ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType.ifBlank { "audio/*" })
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "Music/Ditta Ullim/Telegram")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            } else {
+                val musicDirectory = File(
+                    android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC),
+                    "Ditta Ullim/Telegram"
+                )
+                if (!musicDirectory.exists() && !musicDirectory.mkdirs()) error("공개 음악 폴더를 만들 수 없습니다")
+                put(MediaStore.MediaColumns.DATA, File(musicDirectory, displayName).absolutePath)
+            }
+        }
+        val uri = resolver.insert(collection, values) ?: error("MediaStore에 항목을 만들지 못했습니다")
+        try {
+            val output = resolver.openOutputStream(uri, "w") ?: error("MediaStore 파일을 열 수 없습니다")
+            output.use { out -> source.inputStream().use { it.copyTo(out) } }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val published = android.content.ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                check(resolver.update(uri, published, null, null) > 0) { "MediaStore 항목을 게시하지 못했습니다" }
+            }
+            registerTrack(uri, item)
+        } catch (e: Throwable) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
     }
 
-    private fun telegramTrackId(item: TelegramAudioItem) = "telegram-message-${item.messageId}"
+    private fun findMediaStoreUri(collection: android.net.Uri, displayName: String): android.net.Uri? =
+        contentResolver.query(
+            collection,
+            arrayOf(MediaStore.Audio.Media._ID),
+            "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+            arrayOf(displayName),
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) android.content.ContentUris.withAppendedId(collection, cursor.getLong(0)) else null
+        }
 
-    private fun safeName(name: String, id: Long): String = name.substringAfterLast('/').substringAfterLast('\\')
-        .replace(Regex("[\\u0000-\\u001f]"), "_").take(120).ifBlank { "telegram-audio-$id.audio" }
+    private fun registerTrack(uri: android.net.Uri, item: TelegramAudioItem) {
+        val metadata = runCatching { readTrackMetadata(this, uri) }.getOrElse {
+            LocalTrack(uri = uri.toString(), title = item.title, artist = item.performer.ifBlank { "알 수 없는 아티스트" })
+        }
+        AppStorage(this).addImportedTrack(metadata.copy(
+            id = TelegramBatchImportQueue.trackId(item),
+            uri = uri.toString(),
+            title = item.title.ifBlank { metadata.title },
+            artist = item.performer.ifBlank { metadata.artist },
+            mimeType = item.mimeType.takeIf(String::isNotBlank) ?: metadata.mimeType,
+            fileName = TelegramBatchImportQueue.sourceFileName(item)
+        ))
+    }
+
+    private fun telegramTrackId(item: TelegramAudioItem) = TelegramBatchImportQueue.trackId(item)
+
     private fun update(text: String, done: Int, total: Int, ongoing: Boolean) {
         getSystemService(NotificationManager::class.java).notify(notificationId, notification(text, done, total, ongoing))
     }

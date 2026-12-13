@@ -33,4 +33,17 @@ class TelegramBatchImportQueueTest {
         )
         assertEquals(2, TelegramBatchImportQueue.completedCount(items, setOf(11L, 33L)))
     }
+
+    @Test fun stableTrackIdAndMediaStoreNameAreIdempotentAndMessageScoped() {
+        val first = TelegramAudioItem(41L, 5, "album/song.mp3", "Song", "Artist", 0, "audio/mpeg")
+        val retry = first.copy(fileId = 99)
+        val nextMessage = first.copy(messageId = 42L)
+
+        assertEquals("telegram-message-41", TelegramBatchImportQueue.trackId(first))
+        assertEquals(TelegramBatchImportQueue.trackId(first), TelegramBatchImportQueue.trackId(retry))
+        assertEquals(TelegramBatchImportQueue.mediaStoreDisplayName(first), TelegramBatchImportQueue.mediaStoreDisplayName(retry))
+        assertTrue(TelegramBatchImportQueue.mediaStoreDisplayName(first).endsWith("song.mp3"))
+        assertTrue(TelegramBatchImportQueue.mediaStoreDisplayName(first) != TelegramBatchImportQueue.mediaStoreDisplayName(nextMessage))
+        assertEquals("song.mp3", TelegramBatchImportQueue.sourceFileName(first))
+    }
 }

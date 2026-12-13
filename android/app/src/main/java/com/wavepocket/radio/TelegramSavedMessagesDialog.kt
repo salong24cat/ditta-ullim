@@ -1,7 +1,13 @@
 package com.wavepocket.radio
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -66,18 +72,35 @@ internal fun TelegramSavedMessagesDialog(
     var localError by remember { mutableStateOf<String?>(null) }
     var localMessage by remember { mutableStateOf<String?>(null) }
     var importingMessageId by remember { mutableStateOf<Long?>(null) }
-    var batchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    var batchProgress by remember { mutableStateOf(0) }
-    var batchTotal by remember { mutableStateOf(0) }
-    var batchResults by remember { mutableStateOf<List<String>>(emptyList()) }
+    var pendingBatchItems by remember { mutableStateOf<List<TelegramAudioItem>>(emptyList()) }
     var query by remember { mutableStateOf("") }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
     val accent = Accent
     val danger = Color(0xFFFF8A96)
-    val locked = batchJob != null || importingMessageId != null
+    val locked = pendingBatchItems.isNotEmpty() || importingMessageId != null
 
     LaunchedEffect(client) { client.start() }
+
+    fun enqueueBatch(items: List<TelegramAudioItem>) {
+        if (items.isEmpty()) return
+        runCatching { TelegramBatchImportService.enqueue(context, items) }
+            .onSuccess {
+                selectedIds = selectedIds - items.map(TelegramAudioItem::messageId).toSet()
+                localError = null
+                localMessage = "${items.size}개 항목을 백그라운드 대기열에 넣었습니다."
+            }
+            .onFailure { localError = it.localizedMessage ?: "백그라운드 가져오기를 시작하지 못했습니다." }
+    }
+
+    val legacyStoragePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val pending = pendingBatchItems
+        pendingBatchItems = emptyList()
+        if (pending.isNotEmpty()) {
+            if (granted) enqueueBatch(pending)
+            else localError = "Android 8~9에서 음악 폴더에 저장하려면 저장 권한이 필요합니다."
+        }
+    }
 
     GlassSheet(onDismiss = { if (!locked) onDismiss() }) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -270,8 +293,8 @@ internal fun TelegramSavedMessagesDialog(
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("${selectedIds.size}개 선택", color = TextPrimary, modifier = Modifier.weight(1f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        TextButton(enabled = batchJob == null && importingMessageId == null, onClick = { selectedIds = if (visibleItems.isNotEmpty() && visibleItems.all { it.messageId in selectedIds }) selectedIds - visibleItems.map(TelegramAudioItem::messageId).toSet() else selectedIds + visibleItems.map(TelegramAudioItem::messageId) }) {
-                            Text("표시 항목 전체 선택", color = if (batchJob == null && importingMessageId == null) Accent else Muted, fontSize = 11.sp)
+                        TextButton(enabled = !locked, onClick = { selectedIds = if (visibleItems.isNotEmpty() && visibleItems.all { it.messageId in selectedIds }) selectedIds - visibleItems.map(TelegramAudioItem::messageId).toSet() else selectedIds + visibleItems.map(TelegramAudioItem::messageId).toSet() }) {
+                            Text("표시 항목 전체 선택", color = if (!locked) Accent else Muted, fontSize = 11.sp)
                         }
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -279,52 +302,38 @@ internal fun TelegramSavedMessagesDialog(
                             onClick = {
                                 val batchItems = state.items.filter { it.messageId in selectedIds }
                                 if (batchItems.isNotEmpty()) {
-                                    TelegramBatchImportService.enqueue(context, batchItems)
-                                    selectedIds = emptySet()
-                                    batchProgress = 0
-                                    batchTotal = batchItems.size
-                                    batchResults = emptyList()
                                     localError = null
-                                    localMessage = "${batchItems.size}개 항목을 백그라운드 가져오기 대기열에 넣었습니다. 알림에서 진행 상황과 취소를 확인할 수 있습니다."
+                                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                                        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        pendingBatchItems = batchItems
+                                        legacyStoragePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                                    } else {
+                                        enqueueBatch(batchItems)
+                                    }
                                 }
                             },
                             modifier = Modifier.weight(1f),
-                            emphasized = selectedIds.isNotEmpty() && batchJob == null && importingMessageId == null,
-                            enabled = selectedIds.isNotEmpty() && batchJob == null && importingMessageId == null
+                            emphasized = selectedIds.isNotEmpty() && !locked,
+                            enabled = selectedIds.isNotEmpty() && !locked
                         ) {
                             Text(
                                 "선택 항목 가져오기",
-                                color = if (selectedIds.isNotEmpty() && batchJob == null && importingMessageId == null) Color(0xFF06070C) else Muted,
+                                color = if (selectedIds.isNotEmpty() && !locked) Color(0xFF06070C) else Muted,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1
                             )
                         }
                     }
-                    if (batchTotal > 0) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp)
-                                .glass(shape = RoundedCornerShape(14.dp), tint = accent, tintAlpha = 0.06f, strokeAlpha = 0.18f)
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(Modifier.size(8.dp).background(accent, RoundedCornerShape(4.dp)))
-                            Spacer(Modifier.width(9.dp))
-                            Text(
-                                "백그라운드 가져오기 대기열 · $batchTotal개",
-                                color = TextPrimary,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text("알림에서 진행·취소", color = Muted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                        }
-                    }
-                    batchResults.takeLast(8).forEach {
-                        Text(it, fontSize = 10.5.sp, lineHeight = 15.sp, color = if (it.startsWith("✓")) accent else danger)
-                    }
+                    Text(
+                        "가져오기는 화면을 닫아도 계속됩니다. 진행 상황과 취소는 알림창에서 확인할 수 있습니다.",
+                        color = Muted,
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                    )
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp).padding(top = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -340,7 +349,7 @@ internal fun TelegramSavedMessagesDialog(
                                         tintAlpha = if (checked) 0.10f else 0.04f,
                                         strokeAlpha = if (checked) 0.28f else 0.13f
                                     )
-                                    .clickable(enabled = batchJob == null && importingMessageId == null) {
+                                    .clickable(enabled = !locked) {
                                         selectedIds = if (checked) selectedIds - item.messageId else selectedIds + item.messageId
                                     }
                                     .padding(start = 11.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
@@ -398,12 +407,12 @@ internal fun TelegramSavedMessagesDialog(
                                             }
                                         }
                                     },
-                                    enabled = importingMessageId == null,
-                                    emphasized = importingMessageId == null
+                                    enabled = !locked,
+                                    emphasized = !locked
                                 ) {
                                     Text(
                                         if (importingMessageId == item.messageId) "받는 중" else "가져오기",
-                                        color = if (importingMessageId == null) Color(0xFF06070C) else Muted,
+                                        color = if (!locked) Color(0xFF06070C) else Muted,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1

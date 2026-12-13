@@ -57,7 +57,8 @@ data class ScheduledPlay(
     val id: String = UUID.randomUUID().toString(),
     val stationId: String,
     val stationName: String,
-    val atMillis: Long
+    val atMillis: Long,
+    val fadeInSeconds: Int = 0
 )
 
 data class ScheduledRecording(
@@ -72,7 +73,8 @@ data class AppData(
     val playlists: List<Playlist> = listOf(Playlist(name = "내 플레이리스트")),
     val schedules: List<ScheduledPlay> = emptyList(),
     val recurringRecordings: List<ScheduledRecording> = emptyList(),
-    val fadeSeconds: Int = 3
+    val fadeSeconds: Int = 3,
+    val morningAlarms: List<MorningAlarm> = emptyList()
 )
 
 class AppStorage(context: Context) {
@@ -154,7 +156,8 @@ class AppStorage(context: Context) {
                 id = item.optString("id", UUID.randomUUID().toString()),
                 stationId = item.optString("stationId"),
                 stationName = item.optString("stationName"),
-                atMillis = item.optLong("atMillis")
+                atMillis = item.optLong("atMillis"),
+                fadeInSeconds = item.optInt("fadeInSeconds", 0).coerceIn(0, 120)
             )
         }
         val recurringRecordings = root.optJSONArray("recurringRecordings").asList { item ->
@@ -170,6 +173,16 @@ class AppStorage(context: Context) {
                 )
             )
         }
+        val morningAlarms = root.optJSONArray("morningAlarms").asList { item ->
+            MorningAlarm(
+                id = item.optString("id", UUID.randomUUID().toString()),
+                atMillis = item.optLong("atMillis"),
+                source = runCatching { MorningAlarmSource.valueOf(item.optString("source", "RADIO")) }.getOrDefault(MorningAlarmSource.RADIO),
+                sourceId = item.optString("sourceId"), sourceName = item.optString("sourceName"),
+                fadeInSeconds = item.optInt("fadeInSeconds", 30).coerceIn(0, 120),
+                enabled = item.optBoolean("enabled", true)
+            )
+        }
         AppData(
             stations = stations,
             ftpServers = ftpServers,
@@ -177,7 +190,8 @@ class AppStorage(context: Context) {
             playlists = playlists,
             schedules = schedules,
             recurringRecordings = recurringRecordings,
-            fadeSeconds = root.optInt("fadeSeconds", 3).coerceIn(0, 10)
+            fadeSeconds = root.optInt("fadeSeconds", 3).coerceIn(0, 12),
+            morningAlarms = morningAlarms
         )
     }.getOrNull()
 
@@ -187,6 +201,23 @@ class AppStorage(context: Context) {
             // The state is durably saved before the inbox is acknowledged. A crash before this
             // commit leaves the inbox intact; a crash after it leaves the track in state.
             prefs.edit().remove(KEY_COMPLETED_RECORDINGS).commit()
+        }
+    }
+
+    fun removeMorningAlarm(id: String) {
+        synchronized(AppStorageSync.lock) {
+            val latest = load()
+            val remaining = latest.morningAlarms.filterNot { it.id == id }
+            if (remaining != latest.morningAlarms) save(latest.copy(morningAlarms = remaining))
+        }
+    }
+
+    fun disableMorningAlarms(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        synchronized(AppStorageSync.lock) {
+            val latest = load()
+            val alarms = latest.morningAlarms.map { if (it.id in ids) it.copy(enabled = false) else it }
+            if (alarms != latest.morningAlarms) save(latest.copy(morningAlarms = alarms))
         }
     }
 
@@ -303,6 +334,7 @@ class AppStorage(context: Context) {
                         .put("stationId", item.stationId)
                         .put("stationName", item.stationName)
                         .put("atMillis", item.atMillis)
+                        .put("fadeInSeconds", item.fadeInSeconds.coerceIn(0, 120))
                 )
             }
         }
@@ -316,6 +348,14 @@ class AppStorage(context: Context) {
                     .put("stopAfterCompletion", item.recording.stopAfterCompletion))
             }
         }
+        val morningAlarms = JSONArray().apply {
+            data.morningAlarms.forEach { alarm ->
+                put(JSONObject().put("id", alarm.id).put("atMillis", alarm.atMillis)
+                    .put("source", alarm.source.name).put("sourceId", alarm.sourceId)
+                    .put("sourceName", alarm.sourceName).put("fadeInSeconds", alarm.fadeInSeconds.coerceIn(0, 120))
+                    .put("enabled", alarm.enabled))
+            }
+        }
         val root = JSONObject()
             .put("schemaVersion", 1)
             .put("stations", stations)
@@ -325,6 +365,7 @@ class AppStorage(context: Context) {
             .put("schedules", schedules)
             .put("recurringRecordings", recurringRecordings)
             .put("fadeSeconds", data.fadeSeconds)
+            .put("morningAlarms", morningAlarms)
         val editor = prefs.edit()
         if (previousIsValid && previousRaw != null) {
             editor.putString("state_backup", previousRaw)
@@ -375,6 +416,7 @@ object AlarmScheduler {
             putExtra("station_id", item.stationId)
             putExtra("station_name", item.stationName)
             putExtra("schedule_id", item.id)
+            putExtra(ScheduledPlaybackService.EXTRA_FADE_IN_SECONDS, item.fadeInSeconds.coerceIn(0, 120))
         }
         val pending = PendingIntent.getBroadcast(
             context,
@@ -412,8 +454,16 @@ class ScheduleBootReceiver : BroadcastReceiver() {
         thread(name = "wavepocket-schedule-restore", isDaemon = true) {
             try {
                 val now = System.currentTimeMillis()
-                schedulesForRestoration(AppStorage(context).load().schedules, now)
+                val data = AppStorage(context).load()
+                schedulesForRestoration(data.schedules, now)
                     .forEach { item -> runCatching { AlarmScheduler.schedule(context, item) } }
+                val failedMorningIds = restorableMorningAlarms(data.morningAlarms, now)
+                    .filter { item -> runCatching { MorningAlarmScheduler.schedule(context, item) }.isFailure }
+                    .map { it.id }.toSet()
+                if (failedMorningIds.isNotEmpty()) {
+                    AppStorage(context).disableMorningAlarms(failedMorningIds)
+                    notifyMorningAlarmFailure(context, null, "기상 알람 ${failedMorningIds.size}개의 재등록에 실패했습니다. 정확한 알람 권한을 확인하고 다시 추가하세요.")
+                }
             } finally {
                 pending.finish()
             }
@@ -452,6 +502,10 @@ class ScheduleReceiver : BroadcastReceiver() {
             action = ScheduledPlaybackService.ACTION_PLAY
             putExtra(ScheduledPlaybackService.EXTRA_STATION_NAME, station.name)
             putExtra(ScheduledPlaybackService.EXTRA_STATION_URL, station.url)
+            putExtra(
+                ScheduledPlaybackService.EXTRA_FADE_IN_SECONDS,
+                intent.getIntExtra(ScheduledPlaybackService.EXTRA_FADE_IN_SECONDS, 0).coerceIn(0, 120)
+            )
         }
         ContextCompat.startForegroundService(context, playbackIntent)
         val openApp = Intent(context, MainActivity::class.java).apply {

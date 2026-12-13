@@ -2,6 +2,7 @@ package com.wavepocket.radio
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.Context
 import androidx.media3.cast.CastPlayer
 import androidx.media3.cast.RemoteCastPlayer
 import androidx.media3.common.AudioAttributes
@@ -36,15 +37,45 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+internal fun scheduledAlarmFadeVolume(step: Int, totalSteps: Int): Float =
+    if (totalSteps <= 0) 1f else (step.toFloat() / totalSteps).coerceIn(0f, 1f)
+
+internal fun notifyMorningAlarmFailure(context: Context, alarmId: String?, message: String) {
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+    if (android.os.Build.VERSION.SDK_INT >= 26) {
+        manager.createNotificationChannel(android.app.NotificationChannel("morning_alarm", "아침 알람", android.app.NotificationManager.IMPORTANCE_HIGH))
+    }
+    val launch = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    val pending = PendingIntent.getActivity(context, alarmId?.hashCode() ?: 33033, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val notification = androidx.core.app.NotificationCompat.Builder(context, "morning_alarm")
+        .setSmallIcon(android.R.drawable.ic_dialog_alert)
+        .setContentTitle("아침 알람 재생 실패")
+        .setContentText(message)
+        .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(message))
+        .setContentIntent(pending)
+        .setAutoCancel(true)
+        .build()
+    manager.notify(alarmId?.hashCode() ?: 33033, notification)
+}
+
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 class ScheduledPlaybackService : MediaLibraryService() {
     private var castPlayer: CastPlayer? = null
+    private var localPlayer: ExoPlayer? = null
     private var mediaSession: MediaLibrarySession? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var sleepTimerJob: Job? = null
+    private var scheduledFadeJob: Job? = null
     private var reconnectJob: Job? = null
     private var stableJob: Job? = null
+    private var pendingMorningAlarmId: String? = null
+    private var activeMorningAlarmId: String? = null
+    private var morningAlarmMediaIds: Set<String> = emptySet()
+    private var morningStartupJob: Job? = null
     private var reconnectAttempts = 0
+    private var crossfadeController: LocalCrossfadeController? = null
+    private var crossfadeSeconds = 0
+    private var statePreferenceListener: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -55,7 +86,7 @@ class ScheduledPlaybackService : MediaLibraryService() {
             .setReadTimeoutMs(30_000)
             .setUserAgent(RADIO_USER_AGENT)
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
-            .setDataSourceFactory(DefaultDataSource.Factory(this, httpDataSourceFactory))
+            .setDataSourceFactory(SmbRoutingDataSourceFactory(DefaultDataSource.Factory(this, httpDataSourceFactory), SmbCredentialStore(this)))
         ListeningAudioSettings.load(this)
         val renderers = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
@@ -81,6 +112,7 @@ class ScheduledPlaybackService : MediaLibraryService() {
                     true
                 )
             }
+        this.localPlayer = localPlayer
         castPlayer = CastPlayer.Builder(this)
             .setLocalPlayer(localPlayer)
             .setTransferCallback { sourcePlayer, targetPlayer ->
@@ -108,6 +140,10 @@ class ScheduledPlaybackService : MediaLibraryService() {
                 reconnectJob?.cancel()
                 stableJob?.cancel()
                 reconnectAttempts = 0
+                if (pendingMorningAlarmId == null && mediaItem?.mediaId?.let { it in morningAlarmMediaIds } != true) {
+                    activeMorningAlarmId = null
+                    morningAlarmMediaIds = emptySet()
+                }
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -116,6 +152,14 @@ class ScheduledPlaybackService : MediaLibraryService() {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
+                    pendingMorningAlarmId?.let { id ->
+                        if (castPlayer?.currentMediaItem?.mediaId?.let { it in morningAlarmMediaIds } == true) {
+                            AppStorage(this@ScheduledPlaybackService).removeMorningAlarm(id)
+                            pendingMorningAlarmId = null
+                            morningStartupJob?.cancel()
+                            morningStartupJob = null
+                        }
+                    }
                     stableJob?.cancel()
                     stableJob = serviceScope.launch {
                         delay(30_000L)
@@ -127,9 +171,16 @@ class ScheduledPlaybackService : MediaLibraryService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val mediaId = castPlayer?.currentMediaItem?.mediaId
+                val alarmId = activeMorningAlarmId
+                if (alarmId != null && pendingMorningAlarmId == null && mediaId?.let { it in morningAlarmMediaIds } == true) {
+                    activeMorningAlarmId = null
+                    morningAlarmMediaIds = emptySet()
+                    notifyMorningAlarmFailure(this@ScheduledPlaybackService, alarmId, "기상 알람을 재생하지 못했습니다. 네트워크와 파일 접근 권한을 확인하세요.")
+                }
                 val player = castPlayer ?: return
-                val mediaId = player.currentMediaItem?.mediaId ?: return
-                if (!mediaId.startsWith("station:")) return
+                val currentMediaId = player.currentMediaItem?.mediaId ?: return
+                if (!currentMediaId.startsWith("station:") && !currentMediaId.startsWith(STATION_PREFIX)) return
                 if (error.errorCode !in setOf(
                         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
@@ -141,13 +192,38 @@ class ScheduledPlaybackService : MediaLibraryService() {
                 val waitMs = radioReconnectDelayMs(reconnectAttempts++)
                 reconnectJob = serviceScope.launch {
                     delay(waitMs)
-                    if (player.currentMediaItem?.mediaId == mediaId && player.playWhenReady) {
+                    if (player.currentMediaItem?.mediaId == currentMediaId && player.playWhenReady) {
                         player.prepare()
                         player.play()
                     }
                 }
             }
         })
+        val statePrefs = getSharedPreferences("wavepocket", MODE_PRIVATE)
+        crossfadeSeconds = AppStorage(this).load().fadeSeconds.coerceIn(0, 12)
+        statePreferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "state") crossfadeSeconds = AppStorage(this).load().fadeSeconds.coerceIn(0, 12)
+        }.also(statePrefs::registerOnSharedPreferenceChangeListener)
+        crossfadeController = LocalCrossfadeController(
+            scope = serviceScope,
+            mainPlayer = { castPlayer },
+            createShadowPlayer = {
+                ExoPlayer.Builder(this, renderers)
+                    .setWakeMode(C.WAKE_MODE_NETWORK)
+                    .setMediaSourceFactory(mediaSourceFactory)
+                    .build().apply {
+                        setAudioAttributes(
+                            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+                                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), false
+                        )
+                    }
+            },
+            configuredSeconds = { crossfadeSeconds },
+            localRoute = { castPlayer?.isCastSessionAvailable == false },
+            conflictingFadeActive = { scheduledFadeJob?.isActive == true },
+            // The app controls Android's system music volume; player gain normally stays at 1.
+            baseVolume = { 1f }
+        ).also { it.start() }
         localPlayer.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 ListeningAudioSettings.audioSessionId = audioSessionId
@@ -320,9 +396,91 @@ class ScheduledPlaybackService : MediaLibraryService() {
             }
             ACTION_SLEEP_AFTER_RECORDING -> castPlayer?.pause()
         }
+        if (intent?.action == MorningAlarmReceiver.ACTION_PLAY_MORNING_ALARM) {
+            val alarmId = intent.getStringExtra(MorningAlarmScheduler.EXTRA_ALARM_ID)
+            val data = AppStorage(this).load()
+            val alarm = data.morningAlarms.firstOrNull { it.id == alarmId && it.enabled }
+            val source = alarm?.source
+            val sourceId = alarm?.sourceId
+            val fade = alarm?.fadeInSeconds?.coerceIn(0, 120) ?: 0
+            val items: List<MediaItem> = when (source) {
+                MorningAlarmSource.RADIO -> data.stations.firstOrNull { it.id == sourceId && it.permissionConfirmed && (it.url.startsWith("http://", true) || it.url.startsWith("https://", true)) }?.let { listOf(MediaItem.Builder().setMediaId("station:${it.id}").setUri(it.url).setMediaMetadata(MediaMetadata.Builder().setTitle(it.name).setArtist("아침 알람").build()).build()) } ?: emptyList()
+                MorningAlarmSource.PLAYLIST -> (data.playlists.firstOrNull { it.id == sourceId }?.trackIds ?: emptyList()).mapNotNull { id -> data.tracks.firstOrNull { it.id == id && it.uri.isNotBlank() }?.let { track ->
+                    val scheme = android.net.Uri.parse(track.uri).scheme?.lowercase()
+                    val allowed = if (castPlayer?.isCastSessionAvailable == true) setOf("http", "https") else setOf("content", "file", "http", "https", "smb")
+                    if (scheme !in allowed) null else MediaItem.Builder().setMediaId(track.id).setUri(track.uri)
+                        .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist).build()).build()
+                } }
+                null -> emptyList()
+            }
+            val output = localPlayer
+            if (items.isEmpty() || output == null) {
+                notifyMorningAlarmFailure(this, alarmId, "선택한 방송이나 플레이리스트를 현재 출력에서 재생할 수 없습니다. 네트워크·파일 접근 권한과 Cast의 HTTP(S) 지원을 확인하세요.")
+                if (alarmId != null) AppStorage(this).removeMorningAlarm(alarmId)
+                if (castPlayer?.isPlaying != true) stopSelfResult(startId)
+            } else {
+                scheduledFadeJob?.cancel()
+                crossfadeController?.cancel()
+                val previousVolume = output.volume
+                runCatching {
+                val localFade = fade > 0 && castPlayer?.isCastSessionAvailable == false
+                output.volume = if (localFade) 0f else previousVolume
+                pendingMorningAlarmId = alarmId
+                activeMorningAlarmId = alarmId
+                morningAlarmMediaIds = items.map { it.mediaId }.toSet()
+                morningStartupJob?.cancel()
+                morningStartupJob = serviceScope.launch {
+                    delay(60_000L)
+                    if (pendingMorningAlarmId == alarmId && alarmId != null) {
+                        pendingMorningAlarmId = null
+                        activeMorningAlarmId = null
+                        morningAlarmMediaIds = emptySet()
+                        notifyMorningAlarmFailure(this@ScheduledPlaybackService, alarmId, "기상 알람 재생 준비가 60초 안에 끝나지 않았습니다. 네트워크와 파일 접근 권한을 확인하세요.")
+                        AppStorage(this@ScheduledPlaybackService).removeMorningAlarm(alarmId)
+                    }
+                }
+                (castPlayer ?: error("재생 서비스를 사용할 수 없습니다.")).apply { setMediaItems(items); prepare(); play() }
+                if (localFade) scheduledFadeJob = serviceScope.launch {
+                    try {
+                        val deadline = android.os.SystemClock.elapsedRealtime() + 60_000L
+                        while (output.playWhenReady && output.playbackState == Player.STATE_BUFFERING &&
+                            castPlayer?.isCastSessionAvailable == false && android.os.SystemClock.elapsedRealtime() < deadline) delay(100L)
+                        if (!output.playWhenReady || output.playbackState != Player.STATE_READY || castPlayer?.isCastSessionAvailable != false) return@launch
+                        val steps = (fade * 10).coerceAtLeast(1)
+                        var step = 0
+                        while (step < steps) {
+                            if (!output.playWhenReady || output.playbackState == Player.STATE_IDLE || output.playbackState == Player.STATE_ENDED || castPlayer?.isCastSessionAvailable != false) return@launch
+                            if (output.playbackState == Player.STATE_READY) {
+                                step++
+                                output.volume = previousVolume * scheduledAlarmFadeVolume(step, steps)
+                            }
+                            delay(100L)
+                        }
+                    } finally {
+                        output.volume = previousVolume
+                    }
+                }
+                }.onFailure { failure ->
+                    pendingMorningAlarmId = null
+                    activeMorningAlarmId = null
+                    morningAlarmMediaIds = emptySet()
+                    morningStartupJob?.cancel()
+                    output.volume = previousVolume
+                    notifyMorningAlarmFailure(this, alarmId, failure.localizedMessage ?: "재생 서비스를 시작하지 못했습니다. 네트워크와 파일 접근 권한을 확인하세요.")
+                    if (alarmId != null) AppStorage(this).removeMorningAlarm(alarmId)
+                    if (castPlayer?.isPlaying != true) stopSelfResult(startId)
+                }
+            }
+        }
         if (intent?.action == ACTION_PLAY) {
+            pendingMorningAlarmId = null
+            activeMorningAlarmId = null
+            morningAlarmMediaIds = emptySet()
+            morningStartupJob?.cancel()
+            morningStartupJob = null
             val stationName = intent.getStringExtra(EXTRA_STATION_NAME) ?: "예약 방송"
             val stationUrl = intent.getStringExtra(EXTRA_STATION_URL)
+            val fadeInSeconds = intent.getIntExtra(EXTRA_FADE_IN_SECONDS, 0).coerceIn(0, 120)
             if (!stationUrl.isNullOrBlank()) {
                 val item = MediaItem.Builder()
                     .setMediaId("station:scheduled:${stationUrl.hashCode()}")
@@ -334,22 +492,77 @@ class ScheduledPlaybackService : MediaLibraryService() {
                             .build()
                     )
                     .build()
+                val localOutput = localPlayer
+                val fadeLocally = fadeInSeconds > 0 && castPlayer?.isCastSessionAvailable == false && localOutput != null
+                scheduledFadeJob?.cancel()
+                localOutput?.volume = if (fadeLocally) 0f else 1f
                 runCatching {
                     castPlayer?.apply {
                         setMediaItem(item)
                         prepare()
                         play()
                     }
-                }
+                    if (fadeLocally) {
+                        scheduledFadeJob = serviceScope.launch {
+                            val deadline = System.currentTimeMillis() + 60_000L
+                            while (localOutput.currentMediaItem?.mediaId == item.mediaId &&
+                                localOutput.playbackState != Player.STATE_READY &&
+                                localOutput.playbackState != Player.STATE_IDLE &&
+                                localOutput.playbackState != Player.STATE_ENDED &&
+                                System.currentTimeMillis() < deadline
+                            ) {
+                                if (!localOutput.playWhenReady) {
+                                    localOutput.volume = 1f
+                                    return@launch
+                                }
+                                delay(100L)
+                            }
+                            if (localOutput.currentMediaItem?.mediaId != item.mediaId || castPlayer?.isCastSessionAvailable == true) {
+                                localOutput.volume = 1f
+                                return@launch
+                            }
+                            if (localOutput.playbackState != Player.STATE_READY) {
+                                localOutput.volume = 1f
+                                return@launch
+                            }
+                            val steps = 32
+                            val stepDelayMs = (fadeInSeconds * 1_000L / steps).coerceAtLeast(1L)
+                            var step = 1
+                            while (step <= steps) {
+                                if (localOutput.currentMediaItem?.mediaId != item.mediaId || castPlayer?.isCastSessionAvailable == true) {
+                                    localOutput.volume = 1f
+                                    return@launch
+                                }
+                                if (!localOutput.playWhenReady || localOutput.playbackState == Player.STATE_IDLE ||
+                                    localOutput.playbackState == Player.STATE_ENDED
+                                ) {
+                                    localOutput.volume = 1f
+                                    return@launch
+                                }
+                                if (localOutput.playbackState == Player.STATE_READY) {
+                                    localOutput.volume = scheduledAlarmFadeVolume(step, steps)
+                                    step++
+                                }
+                                delay(stepDelayMs)
+                            }
+                        }
+                    }
+                }.onFailure { localOutput?.volume = 1f }
             }
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        crossfadeController?.release()
+        crossfadeController = null
+        statePreferenceListener?.let { getSharedPreferences("wavepocket", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(it) }
+        statePreferenceListener = null
         sleepTimerJob?.cancel()
+        scheduledFadeJob?.cancel()
         reconnectJob?.cancel()
         stableJob?.cancel()
+        morningStartupJob?.cancel()
         serviceScope.cancel()
         AudioEqualizerManager.detach()
         AudioEnhancementManager.detach()
@@ -359,6 +572,7 @@ class ScheduledPlaybackService : MediaLibraryService() {
         }
         mediaSession = null
         castPlayer = null
+        localPlayer = null
         super.onDestroy()
     }
 
@@ -395,6 +609,7 @@ class ScheduledPlaybackService : MediaLibraryService() {
         const val ACTION_SLEEP_AFTER_RECORDING = "com.wavepocket.radio.action.SLEEP_AFTER_RECORDING"
         const val EXTRA_STATION_NAME = "scheduled_station_name"
         const val EXTRA_STATION_URL = "scheduled_station_url"
+        const val EXTRA_FADE_IN_SECONDS = "scheduled_fade_in_seconds"
         const val EXTRA_SLEEP_TIMER_DEADLINE = "sleep_timer_deadline_ms"
     }
 }

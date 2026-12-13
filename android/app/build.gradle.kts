@@ -16,8 +16,8 @@ android {
         applicationId = "com.wavepocket.radio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 32
-        versionName = "1.2.3"
+        versionCode = 33
+        versionName = "1.2.4"
     }
 
     buildFeatures {
@@ -58,6 +58,7 @@ dependencies {
     implementation("androidx.mediarouter:mediarouter:1.7.0")
     implementation("androidx.fragment:fragment:1.8.5")
     implementation("commons-net:commons-net:3.11.1")
+    implementation("com.hierynomus:smbj:0.13.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

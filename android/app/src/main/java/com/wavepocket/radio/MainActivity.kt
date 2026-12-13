@@ -959,11 +959,27 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
     val mediaServer = remember { (context.applicationContext as WavePocketApplication).localMediaServer }
     val ftpMediaClient = remember { FtpMediaClient(context) }
     val ftpCredentialStore = remember { FtpCredentialStore(context) }
+    val smbClient = remember { SmbMediaClient() }
+    val smbStore = remember { SmbCredentialStore(context) }
     val telegramClient = remember { (context.applicationContext as WavePocketApplication).telegramSavedMessagesClient }
     val dataState = remember { mutableStateOf(storage.load()) }
     var data by dataState
     fun commit(next: AppData) {
         data = storage.drainCompletedRecordings(next, persistState = true)
+    }
+
+    DisposableEffect(context, storage) {
+        val prefs = context.getSharedPreferences("wavepocket", Context.MODE_PRIVATE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "state") {
+                val storedAlarms = storage.load().morningAlarms
+                if (dataState.value.morningAlarms != storedAlarms) {
+                    dataState.value = dataState.value.copy(morningAlarms = storedAlarms)
+                }
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
     LaunchedEffect(appIsForeground) {
@@ -1029,6 +1045,12 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
     var showAddStation by remember { mutableStateOf(false) }
     var editingStation by remember { mutableStateOf<Station?>(null) }
     var showFtpBrowser by remember { mutableStateOf(false) }
+    var showSmbBrowser by remember { mutableStateOf(false) }
+    var showMorningAlarmSheet by remember { mutableStateOf(false) }
+    var stationFadePrompt by remember { mutableStateOf<Pair<Station, Long>?>(null) }
+    var morningAlarmStations by remember { mutableStateOf<List<Station>>(emptyList()) }
+    var morningAlarmPlaylists by remember { mutableStateOf<List<Playlist>>(emptyList()) }
+    var morningAlarmWarning by remember { mutableStateOf<Pair<String, MorningAlarm>?>(null) }
     var showTelegramDialog by remember { mutableStateOf(false) }
     var showNewPlaylist by remember { mutableStateOf(false) }
     var showStationPicker by remember { mutableStateOf(false) }
@@ -1038,6 +1060,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         storage.recoveryWarning?.let { notice = it }
     }
     var pendingSchedulePermissionRequest by remember { mutableStateOf<ScheduledPlay?>(null) }
+    var pendingMorningAlarmPermissionRequest by remember { mutableStateOf<MorningAlarm?>(null) }
     var isRecording by remember { mutableStateOf(false) }
     var recordingFile by remember { mutableStateOf<java.io.File?>(null) }
     val recorder = remember { StreamRecorder(context) }
@@ -1304,6 +1327,91 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         }
     }
 
+    fun requestStationSchedule(station: Station, hour: Int, minute: Int) {
+        stationFadePrompt = station to nextOccurrence(hour, minute)
+    }
+
+    fun persistMorningAlarm(item: MorningAlarm) {
+        try {
+            require(validMorningAlarm(item, System.currentTimeMillis()))
+            MorningAlarmScheduler.schedule(context, item)
+            val current = dataState.value
+            commit(current.copy(morningAlarms = (current.morningAlarms + item).sortedBy { it.atMillis }))
+            notice = "일회성 기상 알람을 저장했습니다."
+        } catch (failure: SecurityException) {
+            notice = failure.localizedMessage ?: "정확한 알람 권한이 없어 기상 알람을 저장하지 못했습니다."
+        } catch (failure: IllegalArgumentException) {
+            notice = failure.localizedMessage ?: "알람 시각과 재생 항목을 확인해 주세요."
+        }
+    }
+
+    val exactMorningAlarmPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val item = pendingMorningAlarmPermissionRequest
+        pendingMorningAlarmPermissionRequest = null
+        val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        if (item != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || manager.canScheduleExactAlarms())) {
+            persistMorningAlarm(item)
+        } else if (item != null) {
+            notice = "알람 및 리마인더 권한이 없어 기상 알람을 저장하지 않았습니다."
+        }
+    }
+
+    /** True when audio is routed to a Cast receiver that can only open http URLs. */
+    fun castingNow(): Boolean =
+        isCasting || runCatching { player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE }.getOrDefault(false)
+
+    fun requestMorningAlarm(item: MorningAlarm) {
+        val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !manager.canScheduleExactAlarms()) {
+            pendingMorningAlarmPermissionRequest = item
+            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                .setData(Uri.parse("package:${context.packageName}"))
+            runCatching { exactMorningAlarmPermissionLauncher.launch(intent) }
+                .onFailure {
+                    pendingMorningAlarmPermissionRequest = null
+                    notice = "Android 설정에서 디따울림의 알람 및 리마인더 권한을 허용한 뒤 다시 시도해 주세요."
+                }
+        } else persistMorningAlarm(item)
+    }
+
+    fun showCreateMorningAlarm() {
+        val current = dataState.value
+        val selectableStations = current.stations.filter {
+            it.permissionConfirmed && (it.url.startsWith("http://", true) || it.url.startsWith("https://", true))
+        }
+        val supportedSchemes = if (castingNow()) setOf("http", "https") else setOf("content", "file", "http", "https", "smb")
+        val selectablePlaylists = current.playlists.filter { playlist ->
+            playlist.trackIds.any { id -> current.tracks.any { track ->
+                track.id == id && Uri.parse(track.uri).scheme?.lowercase(Locale.ROOT) in supportedSchemes
+            } }
+        }
+        if (selectableStations.isEmpty() && selectablePlaylists.isEmpty()) {
+            notice = "기상 알람에는 권리 확인된 HTTP(S) 라디오 또는 현재 출력에서 재생 가능한 곡이 있는 플레이리스트가 필요합니다."
+            return
+        }
+        morningAlarmStations = selectableStations
+        morningAlarmPlaylists = selectablePlaylists
+        showMorningAlarmSheet = true
+    }
+
+    /** Warns when a Cast output cannot fade in or when the current output is muted, then saves the alarm. */
+    fun requestMorningAlarmWithVolumeCheck(item: MorningAlarm) {
+        val remoteQuiet = runCatching {
+            player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE && player.deviceVolume <= player.deviceInfo.minVolume
+        }.getOrDefault(false)
+        val muted = if (runCatching { player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE }.getOrDefault(false)) {
+            remoteQuiet
+        } else runCatching { audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0 }.getOrDefault(false)
+        if ((castingNow() && item.fadeInSeconds > 0) || muted) {
+            val message = buildString {
+                if (castingNow() && item.fadeInSeconds > 0) append("Cast 출력에서는 페이드인이 적용되지 않을 수 있습니다. 수신기 음량을 확인해 주세요.\n\n")
+                if (muted) append("현재 출력 음량이 0이라 알람이 무음일 수 있습니다. 음량을 확인해 주세요.\n\n")
+                append("이 설정으로 계속할까요?")
+            }
+            morningAlarmWarning = message to item
+        } else requestMorningAlarm(item)
+    }
+
     suspend fun fadeTo(value: Float, seconds: Int) {
         val start = outputVolume
         val target = if (value >= 1f) preferredVolume else normalizedPlaybackVolume(value)
@@ -1344,10 +1452,6 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             }
         }
     }
-
-    /** True when audio is routed to a Cast receiver that can only open http URLs. */
-    fun castingNow(): Boolean =
-        isCasting || runCatching { player.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE }.getOrDefault(false)
 
     /** Verifies a local file can be opened before playback and refreshes SAF read permission. */
     suspend fun ensureLocalFileReadable(uri: Uri, label: String) {
@@ -1390,6 +1494,12 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                 val streamUrl = resolveRadioPlaylistUrl(request.uri)
                 val mediaId = request.station?.let { "station:${it.id}" } ?: request.trackId.orEmpty()
                 createMediaItem(streamUrl, request.title, request.artist, request.artwork, mediaId, request.mimeType)
+            }
+            scheme == "smb" -> {
+                if (castingNow()) throw PlaybackFailure("SMB 음악은 휴대폰·Bluetooth·유선 출력에서 재생할 수 있습니다. Cast 기기는 SMB에 직접 접근할 수 없습니다.")
+                val serverId = uri.host ?: throw PlaybackFailure("SMB 서버 정보를 찾지 못했습니다.")
+                if (smbStore.allServers().none { it.id == serverId }) throw PlaybackFailure("등록된 SMB 서버를 찾지 못했습니다. SMB/NAS 설정을 확인하세요.")
+                createMediaItem(request.uri, request.title, request.artist, request.artwork, request.trackId.orEmpty(), request.mimeType ?: audioMimeTypeForFileName(request.fileName.orEmpty()))
             }
             scheme == "ftp" -> {
                 val serverId = uri.host ?: throw PlaybackFailure("FTP 서버 정보를 찾지 못했습니다.")
@@ -2103,9 +2213,11 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
 
     fun applyBackup(backup: AppBackup) {
         dataState.value.schedules.forEach { item -> runCatching { AlarmScheduler.cancel(context, item) } }
+        dataState.value.morningAlarms.forEach { item -> runCatching { MorningAlarmScheduler.cancel(context, item) } }
         val now = System.currentTimeMillis()
         val restoredSchedules = backup.data.schedules.filter { it.atMillis > now }
-        val restoredData = backup.data.copy(schedules = restoredSchedules)
+        val restoredMorningAlarms = restorableMorningAlarms(backup.data.morningAlarms, now)
+        val restoredData = backup.data.copy(schedules = restoredSchedules, morningAlarms = restoredMorningAlarms)
         commit(restoredData)
         selectedPlaylistId = restoredData.playlists.firstOrNull()?.id.orEmpty()
         backup.settings["theme"]?.let { stored ->
@@ -2142,10 +2254,16 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         restoredSchedules.forEach { item ->
             if (runCatching { AlarmScheduler.schedule(context, item) }.isSuccess) scheduledCount++
         }
-        notice = if (scheduledCount == restoredSchedules.size) {
-            "백업을 불러왔습니다. 예약 ${scheduledCount}개를 복원했습니다. FTP 비밀번호는 다시 입력해야 합니다."
+        var morningAlarmCount = 0
+        val failedMorningAlarmIds = mutableSetOf<String>()
+        restoredMorningAlarms.forEach { item ->
+            if (runCatching { MorningAlarmScheduler.schedule(context, item) }.isSuccess) morningAlarmCount++ else failedMorningAlarmIds += item.id
+        }
+        if (failedMorningAlarmIds.isNotEmpty()) storage.disableMorningAlarms(failedMorningAlarmIds)
+        notice = if (scheduledCount == restoredSchedules.size && morningAlarmCount == restoredMorningAlarms.size) {
+            "백업을 불러왔습니다. 예약 ${scheduledCount}개, 기상 알람 ${morningAlarmCount}개를 복원했습니다. FTP 비밀번호는 다시 입력해야 합니다."
         } else {
-            "백업은 불러왔지만 예약 ${restoredSchedules.size - scheduledCount}개를 등록하지 못했습니다. 알람 및 리마인더 권한을 확인하세요."
+            "백업은 불러왔지만 예약 ${restoredSchedules.size - scheduledCount}개와 기상 알람 ${restoredMorningAlarms.size - morningAlarmCount}개 중 일부를 등록하지 못했습니다. 알람 및 리마인더 권한을 확인하세요."
         }
     }
 
@@ -2422,6 +2540,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                             .onFailure { notice = "플레이리스트 공유를 시작하지 못했습니다." }
                     },
                     onOpenFtp = { showFtpBrowser = true },
+                    onOpenSmb = { showSmbBrowser = true },
                     onOpenTelegram = { showTelegramDialog = true },
                     notice = notice,
                     onNoticeShown = { notice = null },
@@ -2486,12 +2605,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                         TimePickerDialog(
                             context,
                             { _, hour, minute ->
-                                val item = ScheduledPlay(
-                                    stationId = station.id,
-                                    stationName = station.name,
-                                    atMillis = nextOccurrence(hour, minute)
-                                )
-                                requestSchedule(item)
+                                requestStationSchedule(station, hour, minute)
                             },
                             now.get(Calendar.HOUR_OF_DAY),
                             now.get(Calendar.MINUTE),
@@ -2517,6 +2631,12 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                     batterySaverEnabled = batterySaverEnabled,
                     onBatterySaverChanged = ::setBatterySaverEnabled,
                     onFadeChanged = { seconds -> commit(data.copy(fadeSeconds = seconds)) },
+                    onCreateMorningAlarm = ::showCreateMorningAlarm,
+                    onDeleteMorningAlarm = { item ->
+                        MorningAlarmScheduler.cancel(context, item)
+                        commit(dataState.value.copy(morningAlarms = dataState.value.morningAlarms - item))
+                        notice = "기상 알람을 삭제했습니다."
+                    },
                     onRoutePicker = { notice = "기기별 출력은 Android의 미디어 출력 메뉴 또는 아래 출력 선택 버튼에서 고르세요." },
                     repairTags = repairTags,
                     eqSupported = eqSupported,
@@ -2842,6 +2962,104 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             onDismiss = { showFtpBrowser = false }
         )
     }
+    if (showSmbBrowser) {
+        SmbBrowserDialog(
+            store = smbStore,
+            client = smbClient,
+            referencedServerTrackCounts = dataState.value.tracks.mapNotNull { track ->
+                Uri.parse(track.uri).takeIf { it.scheme.equals("smb", true) }?.host
+            }.groupingBy { it }.eachCount(),
+            onAddToLibrary = { track ->
+                val smbUri = smbClient.mediaItemUri(track.server, track.remotePath).toString()
+                val existing = dataState.value.tracks.firstOrNull { it.uri == smbUri }
+                val name = track.remotePath.substringAfterLast('/')
+                val item = existing ?: LocalTrack(
+                    uri = smbUri,
+                    title = name.substringBeforeLast('.').ifBlank { name },
+                    artist = track.server.name,
+                    mimeType = audioMimeTypeForFileName(name),
+                    fileName = name
+                )
+                persistPickedTracks(listOf(item))
+                showSmbBrowser = false
+                playMedia(smbUri, item.title, item.artist, mimeType = item.mimeType, trackId = item.id, fileName = name)
+            },
+            onDismiss = { showSmbBrowser = false }
+        )
+    }
+    if (showMorningAlarmSheet) {
+        MorningAlarmSheet(
+            stations = morningAlarmStations,
+            playlists = morningAlarmPlaylists,
+            onDismiss = { showMorningAlarmSheet = false },
+            onSchedule = { item ->
+                showMorningAlarmSheet = false
+                requestMorningAlarmWithVolumeCheck(item)
+            }
+        )
+    }
+    stationFadePrompt?.let { (station, at) ->
+        AlertDialog(
+            onDismissRequest = { stationFadePrompt = null },
+            containerColor = GlassDialogBase,
+            shape = GlassDialogShape,
+            modifier = glassDialogModifier(),
+            title = { Text("예약 재생 방식", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${station.name} · 정한 시각에 자동으로 재생합니다.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                    listOf(
+                        Triple("즉시 재생 (기존 방식)", "정한 시각에 바로 켭니다. Cast에서도 동일합니다.", 0),
+                        Triple("30초 페이드인 (로컬 출력)", "휴대폰·Bluetooth·유선 출력에서 작게 시작해 올립니다.", 30)
+                    ).forEach { (label, description, seconds) ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .glass(shape = RoundedCornerShape(14.dp), tintAlpha = 0.05f, strokeAlpha = 0.16f)
+                                .clickable {
+                                    stationFadePrompt = null
+                                    requestSchedule(
+                                        ScheduledPlay(
+                                            stationId = station.id,
+                                            stationName = station.name,
+                                            atMillis = at,
+                                            fadeInSeconds = seconds
+                                        )
+                                    )
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(label, color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text(description, color = Muted, fontSize = 10.sp, lineHeight = 14.sp)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { stationFadePrompt = null }) { Text("취소", color = Muted) } }
+        )
+    }
+    morningAlarmWarning?.let { (message, item) ->
+        AlertDialog(
+            onDismissRequest = { morningAlarmWarning = null },
+            containerColor = GlassDialogBase,
+            shape = GlassDialogShape,
+            modifier = glassDialogModifier(),
+            title = { Text("기상 알람 음량 확인", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = { Text(message, color = Muted, fontSize = 13.sp, lineHeight = 19.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    morningAlarmWarning = null
+                    requestMorningAlarm(item)
+                }) { Text("계속", color = Accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { morningAlarmWarning = null }) { Text("취소", color = Muted) }
+            }
+        )
+    }
     if (showTelegramDialog) {
         TelegramSavedMessagesDialog(
             client = telegramClient,
@@ -2890,8 +3108,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                 TimePickerDialog(
                     context,
                     { _, hour, minute ->
-                        val item = ScheduledPlay(stationId = station.id, stationName = station.name, atMillis = nextOccurrence(hour, minute))
-                        requestSchedule(item)
+                        requestStationSchedule(station, hour, minute)
                     },
                     now.get(Calendar.HOUR_OF_DAY),
                     now.get(Calendar.MINUTE),
@@ -4327,7 +4544,7 @@ private fun ScheduleScreen(
         Text(if (clean) "자동 재생" else "SCHEDULE", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = if (clean) 0.sp else 1.3.sp, modifier = Modifier.padding(top = 14.dp))
         Text("예약", color = TextPrimary, fontSize = 27.sp, fontWeight = FontWeight.Bold, fontFamily = ThemeDisplayFont)
         Text(
-            "정한 시각에 방송을 자동 재생하거나 매주 녹음합니다. Android 12 이상에서는 알람 권한이 필요합니다.",
+            "정한 시각에 방송을 자동 재생하거나 매주 녹음합니다. 예약마다 즉시 재생 또는 로컬 30초 페이드인을 고를 수 있으며, Android 12 이상은 알람 권한이 필요합니다.",
             color = Muted,
             fontSize = 12.sp,
             lineHeight = 17.sp,
@@ -4733,6 +4950,229 @@ private fun RecurringRecordingSheet(
     }
 }
 
+/** One-shot wake alarm picker: source, time and fade-in in a single glass sheet. */
+@Composable
+private fun MorningAlarmSheet(
+    stations: List<Station>,
+    playlists: List<Playlist>,
+    onDismiss: () -> Unit,
+    onSchedule: (MorningAlarm) -> Unit
+) {
+    val palette = LocalThemePalette.current
+    val context = LocalContext.current
+    var kind by remember { mutableStateOf(if (stations.isNotEmpty()) MorningAlarmSource.RADIO else MorningAlarmSource.PLAYLIST) }
+    var stationId by remember(stations) { mutableStateOf(stations.firstOrNull()?.id) }
+    var playlistId by remember(playlists) { mutableStateOf(playlists.firstOrNull()?.id) }
+    val clock = remember { Calendar.getInstance() }
+    var hour by remember { mutableStateOf(clock.get(Calendar.HOUR_OF_DAY)) }
+    var minute by remember { mutableStateOf(clock.get(Calendar.MINUTE)) }
+    var fadeIn by remember { mutableStateOf(30) }
+    val station = stations.firstOrNull { it.id == stationId }
+    val playlist = playlists.firstOrNull { it.id == playlistId }
+    val sourceName = if (kind == MorningAlarmSource.RADIO) station?.name else playlist?.name
+    val canSave = sourceName != null
+
+    GlassSheet(onDismiss = onDismiss) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("기상 알람", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "한 번만 울리는 알람입니다. 권리 확인된 라디오나 곡이 있는 플레이리스트로 깨웁니다",
+                    color = Muted,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+            Icon(Icons.Filled.Alarm, contentDescription = null, tint = palette.accent, modifier = Modifier.size(20.dp))
+        }
+
+        SheetSectionLabel("재생 항목")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+                Triple(MorningAlarmSource.RADIO, Icons.Filled.Radio, "라디오 ${stations.size}"),
+                Triple(MorningAlarmSource.PLAYLIST, Icons.Filled.QueueMusic, "플레이리스트 ${playlists.size}")
+            ).forEach { (option, icon, label) ->
+                val selected = kind == option
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .glass(
+                            shape = RoundedCornerShape(13.dp),
+                            tint = if (selected) palette.accent else Color.White,
+                            tintAlpha = if (selected) 0.14f else 0.04f,
+                            strokeAlpha = if (selected) 0.32f else 0.12f
+                        )
+                        .clickable { kind = option }
+                        .padding(vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(icon, contentDescription = null, tint = if (selected) palette.accent else Muted, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(label, color = if (selected) TextPrimary else Muted, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+        }
+
+        Column(Modifier.fillMaxWidth().heightIn(max = 176.dp).verticalScroll(rememberScrollState())) {
+            when (kind) {
+                MorningAlarmSource.RADIO -> if (stations.isEmpty()) {
+                    Text("권리 확인된 HTTP(S) 라디오가 없습니다. 라디오 탭에서 방송과 재생 권리를 먼저 확인하세요.", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                } else stations.forEach { option ->
+                    val selected = option.id == stationId
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                            .glass(
+                                shape = RoundedCornerShape(16.dp),
+                                tint = if (selected) palette.accent else Color.White,
+                                tintAlpha = if (selected) 0.12f else 0.04f,
+                                strokeAlpha = if (selected) 0.30f else 0.14f
+                            )
+                            .clickable { stationId = option.id }
+                            .padding(horizontal = 13.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Radio, contentDescription = null, tint = if (selected) palette.accent else Muted, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(option.name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = "선택됨", tint = palette.accent, modifier = Modifier.size(17.dp))
+                    }
+                }
+                MorningAlarmSource.PLAYLIST -> if (playlists.isEmpty()) {
+                    Text("현재 출력에서 재생 가능한 곡이 있는 플레이리스트가 없습니다. 보관함에서 곡을 담은 목록을 먼저 만드세요.", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                } else playlists.forEach { option ->
+                    val selected = option.id == playlistId
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                            .glass(
+                                shape = RoundedCornerShape(16.dp),
+                                tint = if (selected) palette.accent else Color.White,
+                                tintAlpha = if (selected) 0.12f else 0.04f,
+                                strokeAlpha = if (selected) 0.30f else 0.14f
+                            )
+                            .clickable { playlistId = option.id }
+                            .padding(horizontal = 13.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.QueueMusic, contentDescription = null, tint = if (selected) palette.accent else Muted, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(option.name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${option.trackIds.size}곡", color = Muted, fontSize = 10.sp)
+                        }
+                        if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = "선택됨", tint = palette.accent, modifier = Modifier.size(17.dp))
+                    }
+                }
+            }
+        }
+
+        SheetSectionLabel("알람 시각")
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .glass(shape = RoundedCornerShape(16.dp), tintAlpha = 0.05f, strokeAlpha = 0.16f)
+                .clickable {
+                    TimePickerDialog(
+                        context,
+                        { _, pickedHour, pickedMinute -> hour = pickedHour; minute = pickedMinute },
+                        hour,
+                        minute,
+                        false
+                    ).show()
+                }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Filled.Alarm, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("한 번 재생한 뒤 스스로 멈춥니다", color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(
+                String.format(Locale.US, "%02d:%02d", hour, minute),
+                color = TextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = ThemeMonoFont
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("변경", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+
+        SheetSectionLabel(if (fadeIn == 0) "페이드인 없음" else "페이드인 · ${fadeIn}초")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(0, 15, 30, 60, 120).forEach { seconds ->
+                val selected = fadeIn == seconds
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .glass(
+                            shape = RoundedCornerShape(12.dp),
+                            tint = if (selected) palette.secondary else Color.White,
+                            tintAlpha = if (selected) 0.14f else 0.04f,
+                            strokeAlpha = if (selected) 0.30f else 0.12f
+                        )
+                        .clickable { fadeIn = seconds }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (seconds == 0) "없음" else "${seconds}초",
+                        color = if (selected) palette.secondary else Muted,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        GlassPill(
+            onClick = {
+                val name = sourceName
+                if (name != null) {
+                    val id = when (kind) {
+                        MorningAlarmSource.RADIO -> station?.id
+                        MorningAlarmSource.PLAYLIST -> playlist?.id
+                    }
+                    if (source != null && id != null) {
+                        onSchedule(
+                            MorningAlarm(
+                                atMillis = nextMorningAlarmOccurrence(hour, minute, System.currentTimeMillis()),
+                                source = kind,
+                                sourceId = id,
+                                sourceName = name,
+                                fadeInSeconds = fadeIn
+                            )
+                        )
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+            emphasized = canSave
+        ) {
+            Text(
+                if (canSave) "기상 알람 저장" else "재생 항목을 먼저 고르세요",
+                color = if (canSave) Color(0xFF06070C) else Muted,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+        Text(
+            "Cast는 HTTP(S) 라디오만 재생하며 페이드인이 적용되지 않을 수 있습니다. FTP 곡은 기상 알람으로 쓸 수 없습니다.",
+            color = Muted,
+            fontSize = 10.sp,
+            lineHeight = 15.sp,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+        TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) { Text("닫기", color = Muted) }
+    }
+}
+
 @Composable
 private fun AudioPipelineDetail(label: String, value: String) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -4796,6 +5236,8 @@ private fun SettingsScreen(
     batterySaverEnabled: Boolean,
     onBatterySaverChanged: (Boolean) -> Unit,
     onFadeChanged: (Int) -> Unit,
+    onCreateMorningAlarm: () -> Unit,
+    onDeleteMorningAlarm: (MorningAlarm) -> Unit,
     onRoutePicker: () -> Unit,
     repairTags: Boolean,
     eqSupported: Boolean,
@@ -4841,19 +5283,94 @@ private fun SettingsScreen(
                     Switch(checked = batterySaverEnabled, onCheckedChange = onBatterySaverChanged)
                 }
                 Divider(color = if (clean) Color.White.copy(alpha = 0.1f) else OutlineColor)
-                Text(if (clean) "전환 페이드 · ${data.fadeSeconds}초" else "CROSSFADE · ${data.fadeSeconds}s", color = TextPrimary, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Slider(
-                    value = data.fadeSeconds.toFloat(),
-                    onValueChange = { onFadeChanged(it.toInt()) },
-                    valueRange = 0f..10f,
-                    steps = 9,
-                    colors = SliderDefaults.colors(
-                        thumbColor = Accent,
-                        activeTrackColor = Accent,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.12f)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (clean) "전환 페이드" else "FADE TRANSITION",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    Text(
+                        if (data.fadeSeconds == 0) "없음" else "${data.fadeSeconds}초",
+                        color = Accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = ThemeMonoFont
+                    )
+                }
+                ThinSeekBar(
+                    fraction = data.fadeSeconds / 12f,
+                    enabled = true,
+                    accentStart = Accent,
+                    accentEnd = SecondaryAccent,
+                    onScrub = { onFadeChanged((it * 12f).roundToInt().coerceIn(0, 12)) },
+                    modifier = Modifier.fillMaxWidth()
                 )
-                Text("방송국 전환 시 음량을 부드럽게 연결합니다.", color = Muted, fontSize = 12.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("0초", color = Muted, fontSize = 9.sp)
+                    Text("12초", color = Muted, fontSize = 9.sp)
+                }
+                Text("로컬·Bluetooth·유선 출력의 일반 순차 재생에서 자동으로 두 곡을 겹칩니다. Cast, 셔플 또는 반복 중에는 일반 전환을 사용합니다. 수동 전환은 차례로 페이드합니다.", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                Divider(color = if (clean) Color.White.copy(alpha = 0.1f) else OutlineColor)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "기상 알람",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (data.morningAlarms.isNotEmpty()) {
+                        Text("${data.morningAlarms.size}개", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Text("권리 확인된 HTTP(S) 라디오 또는 곡이 있는 플레이리스트를 지정합니다. Cast는 HTTP(S)만 재생하며 페이드인이 적용되지 않을 수 있습니다. FTP는 지원하지 않습니다.", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                if (data.morningAlarms.isEmpty()) {
+                    Text("저장된 기상 알람이 없습니다. 아래 버튼으로 재생 항목과 시각을 한 화면에서 정하세요.", color = Muted, fontSize = 11.sp, lineHeight = 16.sp)
+                } else {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        data.morningAlarms.sortedBy { it.atMillis }.forEach { alarm ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .glass(shape = RoundedCornerShape(14.dp), tintAlpha = 0.05f, strokeAlpha = 0.16f)
+                                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Filled.Alarm, contentDescription = null, tint = if (alarm.enabled) Accent else Muted, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.getDefault()).format(Date(alarm.atMillis)),
+                                        color = TextPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = ThemeMonoFont
+                                    )
+                                    Text(
+                                        if (alarm.enabled) "${alarm.sourceName} · ${if (alarm.fadeInSeconds == 0) "페이드 없음" else "페이드 ${alarm.fadeInSeconds}초"}"
+                                        else "${alarm.sourceName} · 예약 실패: 삭제 후 다시 추가",
+                                        color = Muted,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                TextButton(onClick = { onDeleteMorningAlarm(alarm) }) {
+                                    Text("삭제", color = Color(0xFFFF8A96), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+                GlassPill(onClick = onCreateMorningAlarm, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Add, contentDescription = null, tint = Accent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("기상 알람 추가", color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
                 Divider(color = if (clean) Color.White.copy(alpha = 0.1f) else OutlineColor)
                 Text(if (clean) "오디오 출력" else "AUDIO OUTPUT", color = TextPrimary, fontWeight = FontWeight.Bold)
                 Text("Bluetooth·USB·Cast 출력은 Android 시스템 미디어 라우팅을 따릅니다.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)

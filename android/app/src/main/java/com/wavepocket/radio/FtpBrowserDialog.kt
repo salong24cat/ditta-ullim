@@ -42,6 +42,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,6 +96,9 @@ fun FtpBrowserDialog(
     var prefetchJob by remember { mutableStateOf<Job?>(null) }
     var prefetchCancellation by remember { mutableStateOf<AtomicBoolean?>(null) }
     val scope = rememberCoroutineScope()
+    DisposableEffect(Unit) {
+        onDispose { prefetchCancellation?.set(true) }
+    }
 
     LaunchedEffect(selectedServer?.id, currentPath, refreshToken) {
         val server = selectedServer ?: return@LaunchedEffect
@@ -243,6 +247,7 @@ fun FtpBrowserDialog(
                                     onClick = {
                                         if (loading || prefetchJob?.isActive == true) return@GlassPill
                                         val server = selectedServer ?: return@GlassPill
+                                        val folderPath = currentPath
                                         prefetchMessage = null
                                         prefetchProgress = FtpPrefetchProgress(0, 0, 0, 0, "폴더 목록 확인 중")
                                         val cancellation = AtomicBoolean(false)
@@ -252,9 +257,18 @@ fun FtpBrowserDialog(
                                                 val password = withContext(Dispatchers.IO) { credentialStore.read(server.id) }
                                                     ?: throw IOException("저장된 비밀번호를 찾지 못했습니다. 서버 설정을 확인해 주세요.")
                                                 val result = withContext(Dispatchers.IO) {
-                                                    ftpClient.prefetchFolder(server, password, currentPath,
+                                                    var lastUpdate = 0L
+                                                    ftpClient.prefetchFolder(server, password, folderPath,
                                                         isCancelled = { cancellation.get() },
-                                                        onProgress = { progress -> prefetchProgress = progress }
+                                                        onProgress = { progress ->
+                                                            val now = android.os.SystemClock.elapsedRealtime()
+                                                            if (now - lastUpdate >= 200L) {
+                                                                lastUpdate = now
+                                                                scope.launch(Dispatchers.Main) {
+                                                                    if (prefetchCancellation === cancellation && !cancellation.get()) prefetchProgress = progress
+                                                                }
+                                                            }
+                                                        }
                                                     )
                                                 }
                                                 onPrefetchComplete(result.files)
@@ -280,7 +294,10 @@ fun FtpBrowserDialog(
                                     Spacer(Modifier.width(6.dp))
                                     Text("현재 폴더 오프라인 저장", color = TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                 }
-                                if (prefetchJob?.isActive == true) TextButton(onClick = { prefetchCancellation?.set(true); prefetchJob?.cancel() }) { Text("취소", color = Color(0xFFFF8A96)) }
+                                if (prefetchJob?.isActive == true) TextButton(onClick = {
+                                    prefetchCancellation?.set(true)
+                                    prefetchMessage = "다운로드를 취소하고 정리 중입니다."
+                                }) { Text("취소", color = Color(0xFFFF8A96)) }
                             }
                             prefetchProgress?.let { progress ->
                                 Column(Modifier.fillMaxWidth().padding(top = 2.dp)) {

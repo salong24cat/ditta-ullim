@@ -13,6 +13,8 @@
     <application
         android:name=".WavePocketApplication"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="디따울림"
         android:theme="@style/Theme.WavePocket"
@@ -41,6 +43,7 @@
         <receiver
             android:name=".ScheduleReceiver"
             android:exported="false" />
+        <receiver android:name=".MorningAlarmReceiver" android:enabled="true" android:exported="false" />
         <receiver android:name=".RecurringRecordingReceiver" android:exported="false" />
         <receiver android:name=".RecurringRecordingBootReceiver" android:enabled="true" android:exported="true">
             <intent-filter>
@@ -58,6 +61,7 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
         <receiver android:name=".NowPlayingMiniWidgetProvider" android:exported="true">
@@ -80,6 +84,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaLibraryService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>

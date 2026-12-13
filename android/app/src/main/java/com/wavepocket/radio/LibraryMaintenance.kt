@@ -78,7 +78,7 @@ object LibraryMaintenance {
     /** Pure scheme classifier, useful for UI previews without contacting remote hosts. */
     fun schemeHealth(rawScheme: String?): TrackUriHealth = when (rawScheme?.lowercase(Locale.ROOT)) {
         "file", "content" -> TrackUriHealth.AVAILABLE
-        "http", "https", "ftp", "ftps", "rtsp", "rtmp" -> TrackUriHealth.NETWORK_UNCHECKED
+        "http", "https", "ftp", "ftps", "smb", "rtsp", "rtmp" -> TrackUriHealth.NETWORK_UNCHECKED
         else -> TrackUriHealth.UNVERIFIABLE
     }
 
@@ -119,7 +119,7 @@ object LibraryMaintenance {
                 runCatching { File(path).canonicalFile.toURI().normalize().toString() }
                     .getOrElse { "file:${File(path).absoluteFile.normalize().path}" }
             }
-            "content", "http", "https", "ftp", "ftps", "rtsp", "rtmp" ->
+            "content", "http", "https", "ftp", "ftps", "smb", "rtsp", "rtmp" ->
                 raw.substringBefore('#').replaceFirst(Regex("^[^:]+:"), "$scheme:")
             else -> null
         }

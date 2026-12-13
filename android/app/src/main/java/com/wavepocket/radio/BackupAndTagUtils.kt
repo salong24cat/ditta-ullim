@@ -180,9 +180,12 @@ internal fun buildBackupJson(backup: AppBackup): String {
                 .put("stationId", schedule.stationId)
                 .put("stationName", schedule.stationName)
                 .put("atMillis", schedule.atMillis)
+                .put("fadeInSeconds", schedule.fadeInSeconds.coerceIn(0, 120))
         )
     }
+    val morningAlarms = JSONArray().apply { backup.data.morningAlarms.forEach { a -> put(JSONObject().put("id", a.id).put("atMillis", a.atMillis).put("source", a.source.name).put("sourceId", a.sourceId).put("sourceName", a.sourceName).put("fadeInSeconds", a.fadeInSeconds).put("enabled", a.enabled)) } }
     val data = JSONObject()
+        .put("morningAlarms", morningAlarms)
         .put("stations", stations)
         .put("ftpServers", ftpServers)
         .put("tracks", tracks)
@@ -268,10 +271,12 @@ internal fun parseBackupJson(text: String): AppBackup? {
             id = item.optString("id", UUID.randomUUID().toString()),
             stationId = item.optString("stationId"),
             stationName = item.optString("stationName"),
-            atMillis = item.optLong("atMillis")
+            atMillis = item.optLong("atMillis"),
+            fadeInSeconds = item.optInt("fadeInSeconds", 0).coerceIn(0, 120)
         )
     }
 
+    val morningAlarms = data.optJSONArray("morningAlarms").objectList { item -> MorningAlarm(id=item.optString("id", UUID.randomUUID().toString()), atMillis=item.optLong("atMillis"), source=runCatching { MorningAlarmSource.valueOf(item.optString("source", "RADIO")) }.getOrDefault(MorningAlarmSource.RADIO), sourceId=item.optString("sourceId"), sourceName=item.optString("sourceName"), fadeInSeconds=item.optInt("fadeInSeconds", 30).coerceIn(0,120), enabled=item.optBoolean("enabled", true)) }
     val equalizerObject = root.optJSONObject("equalizer")
     val equalizer = equalizerObject?.let { item ->
         EqualizerBackup(
@@ -295,7 +300,8 @@ internal fun parseBackupJson(text: String): AppBackup? {
             tracks = tracks,
             playlists = playlists,
             schedules = schedules,
-            fadeSeconds = data.optInt("fadeSeconds", 3).coerceIn(0, 10)
+            morningAlarms = morningAlarms,
+            fadeSeconds = data.optInt("fadeSeconds", 3).coerceIn(0, 12)
         ),
         equalizer = equalizer,
         settings = settings,

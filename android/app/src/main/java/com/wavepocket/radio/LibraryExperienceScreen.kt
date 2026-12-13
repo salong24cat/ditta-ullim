@@ -105,6 +105,7 @@ internal fun LibraryExperienceScreen(
     onSelectPlaylist: (String) -> Unit,
     onSharePlaylist: (Playlist, List<LocalTrack>) -> Unit,
     onOpenFtp: () -> Unit,
+    onOpenSmb: () -> Unit,
     onOpenTelegram: () -> Unit,
     notice: String?,
     onNoticeShown: () -> Unit,
@@ -488,6 +489,12 @@ internal fun LibraryExperienceScreen(
                 subtitle = "FTP/FTPS 서버의 음악을 찾아 재생",
                 tint = secondary
             ) { showMoreMenu = false; onOpenFtp() }
+            LibrarySheetRow(
+                icon = Icons.Filled.Cloud,
+                title = "SMB/NAS 음악",
+                subtitle = "공유 폴더를 탐색하고 원본 음악을 스트리밍",
+                tint = secondary
+            ) { showMoreMenu = false; onOpenSmb() }
             LibrarySheetRow(
                 icon = Icons.Filled.Send,
                 title = "Telegram 음악 가져오기",

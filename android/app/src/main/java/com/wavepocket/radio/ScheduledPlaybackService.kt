@@ -53,12 +53,6 @@ class ScheduledPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        val initialVolume = normalizedPlaybackVolume(
-            runCatching {
-                getSharedPreferences(PLAYBACK_VOLUME_PREFS, MODE_PRIVATE)
-                    .getFloat(PLAYBACK_VOLUME_KEY, DEFAULT_PLAYBACK_VOLUME)
-            }.getOrNull()
-        )
         // Radio streams often redirect http -> https; ExoPlayer refuses cross-protocol redirects by default.
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
@@ -73,7 +67,10 @@ class ScheduledPlaybackService : MediaSessionService() {
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
             .apply {
-                volume = initialVolume
+                // The listener's level is the phone's music stream, so the player itself only runs
+                // the crossfade gain. Starting it at a stored fraction made the app noticeably
+                // quieter than every other player on the phone.
+                volume = 1f
                 setAudioAttributes(playbackAudioAttributes(), true)
             }
         localPlayer = player
@@ -129,15 +126,9 @@ class ScheduledPlaybackService : MediaSessionService() {
     private fun onOutputRouteChanged() {
         val player = localPlayer ?: return
         runCatching { player.setAudioAttributes(playbackAudioAttributes(), true) }
-        val preferred = normalizedPlaybackVolume(
-            runCatching {
-                getSharedPreferences(PLAYBACK_VOLUME_PREFS, MODE_PRIVATE)
-                    .getFloat(PLAYBACK_VOLUME_KEY, DEFAULT_PLAYBACK_VOLUME)
-            }.getOrNull()
-        )
-        val current = runCatching { player.volume }.getOrDefault(1f)
-        if (current <= 0.02f && preferred > 0.02f) {
-            runCatching { player.volume = preferred }
+        // Volume belongs to the phone's music stream; only a crossfade gain left at 0 is repaired.
+        if (runCatching { player.volume }.getOrDefault(1f) <= 0.02f) {
+            runCatching { player.volume = 1f }
         }
         if (player.playWhenReady && player.playbackState == Player.STATE_READY) {
             runCatching { player.play() }

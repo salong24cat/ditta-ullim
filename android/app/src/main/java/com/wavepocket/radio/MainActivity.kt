@@ -14,6 +14,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.widget.Toast
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -64,6 +65,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
@@ -183,7 +185,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.ui.graphics.Shape
@@ -440,40 +441,6 @@ private fun GlassPill(
     )
 }
 
-@Composable
-private fun StageChip(
-    icon: ImageVector,
-    label: String,
-    tint: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true
-) {
-    Column(
-        modifier
-            .glass(shape = RoundedCornerShape(18.dp), tint = tint, tintAlpha = 0.10f, strokeAlpha = 0.22f)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 9.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = if (enabled) tint else tint.copy(alpha = 0.35f),
-            modifier = Modifier.size(17.dp)
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            label,
-            color = if (enabled) TextPrimary else Muted,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
 /** Compact tool chip with a short token instead of an icon (EQ · speed · A-B · ambience). */
 @Composable
 private fun ToolChip(
@@ -588,7 +555,7 @@ private fun GlassMiniPlayer(
             .clickable(onClick = onOpenPlayer)
     ) {
         Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(start = 8.dp, end = 4.dp),
+            Modifier.fillMaxWidth().height(56.dp).padding(start = 8.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Artwork(bytes = artworkBytes, size = 38.dp, borderColor = Color.White.copy(alpha = 0.16f), borderWidth = 1.dp)
@@ -621,16 +588,6 @@ private fun GlassMiniPlayer(
                 iconSize = 19.dp,
                 modifier = Modifier.size(36.dp)
             )
-            Box(
-                Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(Color.White.copy(alpha = 0.07f))
-                    .clickable(onClick = onOpenPlayer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "재생 화면 열기", tint = accent, modifier = Modifier.size(18.dp))
-            }
         }
         Canvas(Modifier.fillMaxWidth().height(2.dp)) {
             drawRect(Color.White.copy(alpha = 0.08f))
@@ -994,13 +951,22 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
     var isShuffleEnabled by remember { mutableStateOf(player.shuffleModeEnabled) }
     var repeatMode by remember { mutableStateOf(player.repeatMode) }
     val volumePreferences = remember { context.getSharedPreferences(PLAYBACK_VOLUME_PREFS, Context.MODE_PRIVATE) }
-    var preferredVolume by remember {
-        mutableStateOf(
-            normalizedPlaybackVolume(
-                runCatching { volumePreferences.getFloat(PLAYBACK_VOLUME_KEY, DEFAULT_PLAYBACK_VOLUME) }.getOrNull()
-            )
+    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    /** Level of the phone's own music stream — the same one the hardware volume keys move. */
+    fun musicStreamVolume(): Float = runCatching {
+        streamVolumeFraction(
+            audioManager.getStreamVolume(AudioManager.STREAM_MUSIC),
+            audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        )
+    }.getOrElse {
+        // Some locked-down devices refuse the read; fall back to the level last set in the app.
+        normalizedPlaybackVolume(
+            runCatching { volumePreferences.getFloat(PLAYBACK_VOLUME_KEY, DEFAULT_PLAYBACK_VOLUME) }.getOrNull()
         )
     }
+    // The slider follows the phone's music stream, so it starts where the listener left it instead
+    // of snapping the phone to a stored value every time the app opens.
+    var preferredVolume by remember { mutableStateOf(musicStreamVolume()) }
     var outputVolume by remember { mutableStateOf(preferredVolume) }
     var sleepTimerDeadlineMs by remember {
         mutableStateOf(runCatching { volumePreferences.getLong(SLEEP_TIMER_DEADLINE_KEY, 0L) }.getOrDefault(0L))
@@ -1055,25 +1021,45 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         val info = player.deviceInfo
         if (info.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE && info.maxVolume > info.minVolume) {
             ((player.deviceVolume - info.minVolume).toFloat() / (info.maxVolume - info.minVolume)).coerceIn(0f, 1f)
-        } else player.volume.coerceIn(0f, 1f)
+        } else musicStreamVolume()
     }.getOrDefault(1f)
 
-    fun applyOutputVolume(value: Float) {
+    /**
+     * Moves the level the listener actually hears: the phone's music stream for local playback, or
+     * the Cast receiver's own volume while casting. Returns false when the system refused the change.
+     *
+     * The session player is a CastPlayer, so `player.volume` only attenuates our own ExoPlayer
+     * output and does nothing for the speaker level a listener reaches for with the volume bar.
+     */
+    fun applyOutputVolume(value: Float): Boolean {
         val normalized = normalizedPlaybackVolume(value)
-        runCatching {
-            val info = player.deviceInfo
-            if (info.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE && info.maxVolume > info.minVolume) {
-                player.setDeviceVolume(info.minVolume + (normalized * (info.maxVolume - info.minVolume)).roundToInt())
-            } else player.volume = normalized
+        val remote = runCatching { player.deviceInfo }.getOrNull()?.takeIf {
+            it.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE && it.maxVolume > it.minVolume
         }
-        outputVolume = normalized
+        val changed = if (remote != null) {
+            runCatching {
+                player.setDeviceVolume(remote.minVolume + (normalized * (remote.maxVolume - remote.minVolume)).roundToInt())
+            }.isSuccess
+        } else {
+            runCatching {
+                audioManager.setStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    streamVolumeIndex(normalized, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)),
+                    0
+                )
+            }.isSuccess
+        }
+        if (changed) outputVolume = normalized
+        return changed
     }
 
     fun setOutputVolume(value: Float) {
         val normalized = normalizedPlaybackVolume(value)
         preferredVolume = normalized
         volumePreferences.edit().putFloat(PLAYBACK_VOLUME_KEY, normalized).apply()
-        applyOutputVolume(normalized)
+        if (!applyOutputVolume(normalized)) {
+            notice = "이 출력에서는 앱에서 음량을 바꿀 수 없습니다. 기기의 볼륨 버튼을 사용해 주세요."
+        }
     }
 
     fun setSleepTimer(minutes: Int) {
@@ -1152,20 +1138,31 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         }
     }
 
-    suspend fun fadeTo(value: Float, seconds: Int) {
-        val start = outputVolume
-        val target = if (value >= 1f) preferredVolume else normalizedPlaybackVolume(value)
+    /**
+     * Crossfade gain lives on the player itself, so a fade never drags the phone's music volume
+     * around or leaves it at 0 when a screen closes mid-fade.
+     */
+    fun setPlayerGain(gain: Float) {
+        runCatching { player.volume = gain.coerceIn(0f, 1f) }
+    }
+
+    suspend fun fadeTo(gain: Float, seconds: Int) {
+        val target = gain.coerceIn(0f, 1f)
+        val start = runCatching { player.volume }.getOrDefault(1f)
         val steps = 16
-        if (seconds <= 0) applyOutputVolume(target)
-        else repeat(steps) { index ->
-            applyOutputVolume(start + (target - start) * ((index + 1).toFloat() / steps))
+        if (seconds <= 0) {
+            setPlayerGain(target)
+            return
+        }
+        repeat(steps) { index ->
+            setPlayerGain(start + (target - start) * ((index + 1).toFloat() / steps))
             delay(max(1L, seconds * 1000L / steps))
         }
     }
 
     /**
-     * Fades back to the listener volume once playback starts. The finally block restores the volume
-     * if the screen is closed mid-fade, so a cancelled fade can never leave a speaker silent.
+     * Fades back to full gain once playback starts. The finally block restores the gain if the
+     * screen is closed mid-fade, so a cancelled fade can never leave a speaker silent.
      */
     suspend fun fadeInAfterBuffering(seconds: Int) {
         if (seconds <= 0) return
@@ -1179,15 +1176,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             fadeTo(1f, seconds)
         } finally {
             fadeInFlight = false
-            val localVolume = runCatching { player.volume }.getOrDefault(1f)
-            val info = runCatching { player.deviceInfo }.getOrNull()
-            val remoteQuiet = info != null &&
-                info.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE &&
-                info.maxVolume > info.minVolume &&
-                runCatching { player.deviceVolume <= info.minVolume }.getOrDefault(false)
-            if (localVolume < 0.05f || remoteQuiet) {
-                runCatching { applyOutputVolume(preferredVolume) }
-            }
+            if (runCatching { player.volume }.getOrDefault(1f) < 0.99f) setPlayerGain(1f)
         }
     }
 
@@ -1270,9 +1259,8 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             val fadeSeconds = data.fadeSeconds
             try {
                 if (player.isPlaying && fadeSeconds > 0) fadeTo(0f, fadeSeconds)
-                val targetVolume = preferredVolume
                 player.setMediaItem(mediaItem)
-                applyOutputVolume(if (fadeSeconds > 0) 0f else targetVolume)
+                setPlayerGain(if (fadeSeconds > 0) 0f else 1f)
                 player.prepare()
                 player.playWhenReady = true
                 player.play()
@@ -1333,9 +1321,8 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             val fadeSeconds = data.fadeSeconds
             try {
                 if (player.isPlaying && fadeSeconds > 0) fadeTo(0f, fadeSeconds)
-                val targetVolume = preferredVolume
                 player.setMediaItems(items, startIndex, 0L)
-                applyOutputVolume(if (fadeSeconds > 0) 0f else targetVolume)
+                setPlayerGain(if (fadeSeconds > 0) 0f else 1f)
                 player.prepare()
                 player.playWhenReady = true
                 player.play()
@@ -1474,12 +1461,9 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                 isPlaying = player.isPlaying
                 if (remote == wasCasting) {
                     // Same routing kind, different device (a speaker was plugged in or paired while
-                    // playing). Android moves the audio itself, but a volume left at 0 by an
-                    // interrupted fade would keep the new speaker silent, so restore it.
-                    val current = runCatching { player.volume }.getOrDefault(1f)
-                    if (!remote && current <= 0.02f && preferredVolume > 0.02f) {
-                        applyOutputVolume(preferredVolume)
-                    }
+                    // playing). Android moves the audio itself, but a fade gain left at 0 by an
+                    // interrupted crossfade would keep the new speaker silent, so restore it.
+                    if (runCatching { player.volume }.getOrDefault(1f) <= 0.02f) setPlayerGain(1f)
                     return
                 }
                 if (!player.isPlaying) return
@@ -1612,7 +1596,11 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
     }
 
     LaunchedEffect(player, isCasting) {
-        applyOutputVolume(preferredVolume)
+        // Adopt the level this output is really at (phone music stream or Cast receiver) instead of
+        // pushing a remembered value onto it, and clear any gain a cancelled fade left behind.
+        preferredVolume = readOutputVolume()
+        outputVolume = preferredVolume
+        if (runCatching { player.volume }.getOrDefault(1f) <= 0.02f) setPlayerGain(1f)
         while (true) {
             isPlaying = player.isPlaying
             playPositionMs = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
@@ -1630,11 +1618,10 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             }
             if (player.isPlaying) receiptTracker.update(nowTitle, nowArtist, activeStation != null) else receiptTracker.flush()
             eqSupported = AudioEqualizerManager.isSupported
-            // A cancelled crossfade (device switched, screen closed) can leave the output at 0:
-            // never let that turn into a silent player with a running progress bar.
-            if (!fadeInFlight && player.isPlaying && outputVolume <= 0.02f && preferredVolume > 0.02f) {
-                applyOutputVolume(preferredVolume)
-                outputVolume = preferredVolume
+            // A cancelled crossfade (device switched, screen closed) can leave the player gain at 0:
+            // repair that, but leave a phone volume the listener turned down on purpose alone.
+            if (!fadeInFlight && player.isPlaying && runCatching { player.volume }.getOrDefault(1f) <= 0.02f) {
+                setPlayerGain(1f)
             }
             val storedDeadline = runCatching { volumePreferences.getLong(SLEEP_TIMER_DEADLINE_KEY, 0L) }.getOrDefault(0L)
             if (sleepTimerDeadlineMs > 0L && storedDeadline == 0L) notice = "취침 타이머가 끝나 재생을 멈췄습니다."
@@ -2020,8 +2007,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                         } else {
                             exportRecording.launch(completedFile.name)
                         }
-                    },
-                    onFadeChanged = { seconds -> commit(data.copy(fadeSeconds = seconds)) }
+                    }
                 )
                 Screen.LIBRARY -> LibraryScreen(
                     modifier = Modifier.padding(insets),
@@ -2095,7 +2081,9 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                         AlarmScheduler.cancel(context, item)
                         commit(data.copy(schedules = data.schedules - item))
                     },
-                    onPickStation = { showStationPicker = true }
+                    onPickStation = { showStationPicker = true },
+                    notice = notice,
+                    onNoticeShown = { notice = null }
                 )
                 Screen.SETTINGS -> SettingsScreen(
                     modifier = Modifier.padding(insets),
@@ -2103,7 +2091,6 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                     selectedTheme = selectedTheme,
                     onThemeChanged = ::selectTheme,
                     onFadeChanged = { seconds -> commit(data.copy(fadeSeconds = seconds)) },
-                    onRoutePicker = { notice = "기기별 출력은 Android의 미디어 출력 메뉴 또는 아래 출력 선택 버튼에서 고르세요." },
                     repairTags = repairTags,
                     eqSupported = eqSupported,
                     onRepairTagsChanged = { enabled ->
@@ -2123,7 +2110,6 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
         if (showFullPlayer) {
             FullPlayerView(
                 onClose = { showFullPlayer = false },
-                data = data,
                 nowTitle = nowTitle,
                 nowArtist = nowArtist,
                 artworkBytes = artworkBytes,
@@ -2148,7 +2134,7 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                     scope.launch {
                         if (data.fadeSeconds > 0) fadeTo(0f, data.fadeSeconds)
                         runCatching { player.stop() }
-                        applyOutputVolume(preferredVolume)
+                        setPlayerGain(1f)
                         isPlaying = false
                         activeStation = null
                         currentTrackId = null
@@ -2189,7 +2175,6 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                     runCatching { player.seekTo(bounded) }
                 },
                 onVolumeChange = ::setOutputVolume,
-                onFadeChanged = { seconds -> commit(data.copy(fadeSeconds = seconds)) },
                 playbackSpeed = playbackSpeed,
                 abRange = abRange,
                 abAnchorMs = abAnchorMs,
@@ -2587,10 +2572,55 @@ private fun TapIcon(
     }
 }
 
+/** One row inside a glass sheet: icon, label, detail line and an optional trailing control. */
+@Composable
+private fun SheetActionRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    detail: String? = null,
+    onClick: (() -> Unit)? = null,
+    trailing: @Composable (() -> Unit)? = null
+) {
+    val shape = RoundedCornerShape(16.dp)
+    var rowModifier = Modifier
+        .fillMaxWidth()
+        .padding(vertical = 3.dp)
+        .glass(shape = shape, tintAlpha = 0.05f, strokeAlpha = 0.16f)
+    if (onClick != null) rowModifier = rowModifier.clickable(onClick = onClick)
+    Row(
+        rowModifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                label,
+                color = TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (detail != null) {
+                Text(
+                    detail,
+                    color = Muted,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        trailing?.invoke()
+    }
+}
+
 @Composable
 private fun FullPlayerView(
     onClose: () -> Unit,
-    data: AppData,
     nowTitle: String,
     nowArtist: String,
     artworkBytes: ByteArray?,
@@ -2621,7 +2651,6 @@ private fun FullPlayerView(
     onSkipNext: () -> Unit,
     onSeek: (Long) -> Unit,
     onVolumeChange: (Float) -> Unit,
-    onFadeChanged: (Int) -> Unit,
     playbackSpeed: Float,
     abRange: AbRepeatRange?,
     abAnchorMs: Long?,
@@ -2652,6 +2681,7 @@ private fun FullPlayerView(
         }
     }
     var showLpMode by rememberSaveable { mutableStateOf(false) }
+    var showMoreActions by rememberSaveable { mutableStateOf(false) }
     var showSleepTimerOptions by rememberSaveable { mutableStateOf(false) }
     var showEqualizer by rememberSaveable { mutableStateOf(false) }
     var showPlaybackTools by rememberSaveable { mutableStateOf(false) }
@@ -2681,7 +2711,7 @@ private fun FullPlayerView(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 4.dp)
             ) {
-                Row(Modifier.fillMaxWidth().height(42.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
                     TapIcon(
                         icon = Icons.Filled.KeyboardArrowDown,
                         contentDescription = "플레이어 닫기",
@@ -2708,7 +2738,14 @@ private fun FullPlayerView(
                             .glass(shape = RoundedCornerShape(50), tintAlpha = 0.10f, strokeAlpha = 0.20f)
                             .padding(horizontal = 9.dp, vertical = 4.dp)
                     )
-                    AudioOutputButton()
+                    TapIcon(
+                        icon = Icons.Filled.MoreVert,
+                        contentDescription = "더보기 메뉴",
+                        onClick = { showMoreActions = true },
+                        tint = Color.White.copy(alpha = 0.86f),
+                        iconSize = 22.dp,
+                        modifier = Modifier.size(40.dp)
+                    )
                 }
 
                 Box(
@@ -2716,7 +2753,10 @@ private fun FullPlayerView(
                         .size(artSize)
                         .align(Alignment.CenterHorizontally)
                         .clip(RoundedCornerShape(24.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF1A1330), Color(0xFF0C1A28), Color(0xFF07201C)))),
+                        .background(Brush.linearGradient(listOf(Color(0xFF1A1330), Color(0xFF0C1A28), Color(0xFF07201C))))
+                        // Tapping the cover flips to the LP turntable, as before; the separate chip
+                        // that sat on top of the art was one more button on the outer edge.
+                        .clickable { showLpMode = !showLpMode },
                     contentAlignment = Alignment.Center
                 ) {
                     if (showLpMode) {
@@ -2775,21 +2815,6 @@ private fun FullPlayerView(
                             RoundedCornerShape(24.dp)
                         )
                     )
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(10.dp)
-                            .glass(shape = RoundedCornerShape(50), tintAlpha = 0.14f, strokeAlpha = 0.26f)
-                            .clickable { showLpMode = !showLpMode }
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            if (showLpMode) "앨범 아트" else "LP 모드",
-                            color = Color.White.copy(alpha = 0.92f),
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
                 }
 
                 Spacer(Modifier.height(12.dp))
@@ -2994,13 +3019,6 @@ private fun FullPlayerView(
                         onClick = { showAmbientMixer = true },
                         modifier = Modifier.weight(1f)
                     )
-                    ToolChip(
-                        token = "R",
-                        label = "영수증",
-                        active = false,
-                        onClick = onOpenReceipt,
-                        modifier = Modifier.weight(1f)
-                    )
                 }
 
                 Row(
@@ -3030,31 +3048,13 @@ private fun FullPlayerView(
                     )
                 }
 
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    StageChip(
-                        icon = Icons.Filled.Stop,
-                        label = if (clean) "정지" else "STOP",
-                        tint = palette.tertiary,
-                        onClick = onStop,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StageChip(
-                        icon = Icons.Filled.Alarm,
-                        label = if (sleepRemainingSeconds > 0L) formatSleepTimerTime(sleepRemainingSeconds) else if (clean) "취침 타이머" else "SLEEP",
-                        tint = palette.secondary,
-                        onClick = { showSleepTimerOptions = true },
-                        modifier = Modifier.weight(1f)
-                    )
-                    StageChip(
-                        icon = Icons.Filled.CheckCircle,
-                        label = if (clean) "${playStreak}일 연속" else "${playStreak} DAYS",
-                        tint = palette.accent,
-                        onClick = {},
-                        enabled = false,
-                        modifier = Modifier.weight(1f)
+                if (sleepRemainingSeconds > 0L) {
+                    Text(
+                        (if (clean) "취침 타이머 · " else "SLEEP · ") + "${formatSleepTimerTime(sleepRemainingSeconds)} 뒤 재생 중지",
+                        color = palette.secondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 6.dp)
                     )
                 }
 
@@ -3068,6 +3068,75 @@ private fun FullPlayerView(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+            }
+
+            if (showMoreActions) {
+                GlassSheet(onDismiss = { showMoreActions = false }) {
+                    Text("더보기", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "재생 화면 바깥으로 널려 있던 기능을 한곳에 모았습니다. 모두 그대로 쓸 수 있습니다.",
+                        color = Muted,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SheetActionRow(
+                        icon = Icons.Filled.Alarm,
+                        label = if (sleepRemainingSeconds > 0L) "취침 타이머 · ${formatSleepTimerTime(sleepRemainingSeconds)} 남음" else "취침 타이머",
+                        detail = "15·30·45·60·90분 뒤 재생을 멈춥니다.",
+                        tint = palette.secondary,
+                        onClick = {
+                            showMoreActions = false
+                            showSleepTimerOptions = true
+                        }
+                    )
+                    SheetActionRow(
+                        icon = Icons.Filled.CheckCircle,
+                        label = "청취 영수증",
+                        detail = "이번 달·전체 많이 들은 곡과 방송 TOP 20",
+                        tint = palette.accent,
+                        onClick = {
+                            showMoreActions = false
+                            onOpenReceipt()
+                        }
+                    )
+                    SheetActionRow(
+                        icon = Icons.Filled.LibraryMusic,
+                        label = "LP 턴테이블 모드",
+                        detail = "앨범 아트를 LP 판으로 바꿔 재생합니다. 앨범 아트를 탭해도 전환됩니다.",
+                        tint = palette.accent,
+                        onClick = { showLpMode = !showLpMode },
+                        trailing = {
+                            Switch(checked = showLpMode, onCheckedChange = { showLpMode = it })
+                        }
+                    )
+                    SheetActionRow(
+                        icon = Icons.Filled.VolumeUp,
+                        label = "오디오 출력",
+                        detail = if (isCasting) "지금은 외부 기기로 재생 중입니다." else "Bluetooth·USB·Cast 출력을 고릅니다.",
+                        tint = palette.secondary,
+                        trailing = { AudioOutputButton() }
+                    )
+                    SheetActionRow(
+                        icon = Icons.Filled.Stop,
+                        label = if (clean) "재생 정지" else "STOP PLAYBACK",
+                        detail = "지금 재생을 멈추고 대기 상태로 돌아갑니다.",
+                        tint = palette.tertiary,
+                        onClick = {
+                            showMoreActions = false
+                            onStop()
+                        }
+                    )
+                    Text(
+                        if (playStreak > 0) "연속 청취 ${playStreak}일째 · 오늘도 이어지는 중" else "오늘 처음 재생하면 연속 청취가 시작됩니다.",
+                        color = Muted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 8.dp, start = 4.dp)
+                    )
+                    TextButton(onClick = { showMoreActions = false }, modifier = Modifier.fillMaxWidth()) {
+                        Text("닫기", color = Muted)
+                    }
+                }
             }
 
             if (showSleepTimerOptions) {
@@ -3366,8 +3435,7 @@ private fun RadioScreen(
     onEditStation: (Station) -> Unit,
     onPlayStation: (Station) -> Unit,
     onToggleRecording: () -> Unit,
-    onExportRecording: () -> Unit,
-    onFadeChanged: (Int) -> Unit
+    onExportRecording: () -> Unit
 ) {
     val palette = LocalThemePalette.current
     val clean = palette.theme == VisualTheme.CLEAN
@@ -3402,7 +3470,6 @@ private fun RadioScreen(
                 iconSize = 22.dp,
                 modifier = Modifier.size(40.dp)
             )
-            AudioOutputButton()
         }
 
         if (showSearch) {
@@ -3533,17 +3600,6 @@ private fun RadioScreen(
                         iconSize = 16.dp,
                         modifier = Modifier.size(36.dp)
                     )
-                    Box(
-                        Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(palette.accent.copy(alpha = 0.16f))
-                            .clickable { onPlayStation(station) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = "${station.name} 재생", tint = palette.accent, modifier = Modifier.size(18.dp))
-                    }
-                    Spacer(Modifier.width(2.dp))
                 }
             }
         }
@@ -3587,26 +3643,6 @@ private fun RadioScreen(
                     tint = if (isRecording) Color(0xFFFF6581) else if (activeStation != null) palette.accent else Muted.copy(alpha = 0.4f),
                     iconSize = 20.dp,
                     modifier = Modifier.size(40.dp)
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (clean) "전환 페이드 ${data.fadeSeconds}초" else "CROSSFADE ${data.fadeSeconds}s",
-                    color = Muted,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
-                Spacer(Modifier.width(10.dp))
-                ThinSeekBar(
-                    fraction = data.fadeSeconds / 10f,
-                    enabled = true,
-                    accentStart = palette.secondary,
-                    accentEnd = palette.accent,
-                    onScrub = { value -> onFadeChanged((value * 10f).roundToInt().coerceIn(0, 10)) },
-                    modifier = Modifier.weight(1f),
-                    trackHeight = 2.dp,
-                    thumbRadius = 4.dp
                 )
             }
         }
@@ -3763,6 +3799,7 @@ private fun LibraryScreen(
         }
     }
     var showPlaylistList by remember { mutableStateOf(false) }
+    var showLibraryMore by remember { mutableStateOf(false) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var trackSearchQuery by rememberSaveable { mutableStateOf("") }
     val selected = data.playlists.firstOrNull { it.id == selectedPlaylistId } ?: data.playlists.firstOrNull()
@@ -3793,11 +3830,14 @@ private fun LibraryScreen(
                 )
             }
             TapIcon(
-                icon = Icons.Filled.QueueMusic,
-                contentDescription = "플레이리스트 선택",
-                onClick = { showPlaylistList = true },
-                tint = if (clean) Color.White.copy(alpha = 0.84f) else palette.secondary,
-                iconSize = 21.dp,
+                icon = Icons.Filled.Search,
+                contentDescription = "곡 검색",
+                onClick = {
+                    showSearch = !showSearch
+                    if (!showSearch) trackSearchQuery = ""
+                },
+                tint = if (showSearch) palette.accent else Muted,
+                iconSize = 20.dp,
                 modifier = Modifier.size(38.dp)
             )
             Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
@@ -3812,46 +3852,12 @@ private fun LibraryScreen(
                     Icon(Icons.Filled.Add, contentDescription = "파일 추가", tint = Color(0xFF06070C), modifier = Modifier.size(20.dp))
                 }
             }
-            Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-                TapIcon(
-                    icon = Icons.Filled.Cloud,
-                    contentDescription = if (ftpServers.isEmpty()) "FTP/FTPS 서버에서 음악 찾기" else "FTP/FTPS 음악 서버 ${ftpServers.size}개",
-                    onClick = onOpenFtp,
-                    tint = palette.secondary,
-                    iconSize = 20.dp,
-                    modifier = Modifier.size(34.dp)
-                )
-                if (ftpServers.isNotEmpty()) {
-                    Box(
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 2.dp, end = 1.dp)
-                            .size(13.dp)
-                            .clip(CircleShape)
-                            .background(palette.accent),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(ftpServers.size.toString(), color = Color(0xFF06070C), fontSize = 8.sp, fontWeight = FontWeight.Black)
-                    }
-                }
-            }
             TapIcon(
-                icon = Icons.Filled.Send,
-                contentDescription = "Telegram Saved Messages에서 음악 가져오기",
-                onClick = onOpenTelegram,
-                tint = palette.accent,
-                iconSize = 19.dp,
-                modifier = Modifier.size(38.dp)
-            )
-            TapIcon(
-                icon = Icons.Filled.Search,
-                contentDescription = "곡 검색",
-                onClick = {
-                    showSearch = !showSearch
-                    if (!showSearch) trackSearchQuery = ""
-                },
-                tint = if (showSearch) palette.accent else Muted,
-                iconSize = 20.dp,
+                icon = Icons.Filled.MoreVert,
+                contentDescription = "더보기 메뉴",
+                onClick = { showLibraryMore = true },
+                tint = Color.White.copy(alpha = 0.86f),
+                iconSize = 21.dp,
                 modifier = Modifier.size(38.dp)
             )
         }
@@ -3901,9 +3907,6 @@ private fun LibraryScreen(
                 Spacer(Modifier.width(2.dp))
                 Text(if (clean) "전체 재생" else "PLAY ALL", fontSize = 12.sp, maxLines = 1)
             }
-            TextButton(onClick = onCreatePlaylist) {
-                Text(if (clean) "새 목록" else "NEW LIST", fontSize = 12.sp, maxLines = 1)
-            }
         }
 
         notice?.let { message ->
@@ -3951,6 +3954,69 @@ private fun LibraryScreen(
                         onRemove = { onRemoveTrack(track.id) }
                     )
                 }
+            }
+        }
+    }
+
+    if (showLibraryMore) {
+        GlassSheet(onDismiss = { showLibraryMore = false }) {
+            Text("더보기", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "음악 화면 위쪽에 흩어져 있던 기능을 한곳에 모았습니다.",
+                color = Muted,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
+            )
+            Spacer(Modifier.height(10.dp))
+            SheetActionRow(
+                icon = Icons.Filled.QueueMusic,
+                label = "플레이리스트 선택",
+                detail = selected?.name ?: "내 플레이리스트",
+                tint = palette.accent,
+                onClick = {
+                    showLibraryMore = false
+                    showPlaylistList = true
+                }
+            )
+            SheetActionRow(
+                icon = Icons.Filled.Cloud,
+                label = "FTP/FTPS 음악 서버",
+                detail = if (ftpServers.isEmpty()) "등록된 서버가 없습니다." else "등록된 서버 ${ftpServers.size}개",
+                tint = palette.secondary,
+                onClick = {
+                    showLibraryMore = false
+                    onOpenFtp()
+                }
+            )
+            SheetActionRow(
+                icon = Icons.Filled.Send,
+                label = "Telegram에서 가져오기",
+                detail = "Saved Messages의 음악을 라이브러리로 가져옵니다.",
+                tint = palette.accent,
+                onClick = {
+                    showLibraryMore = false
+                    onOpenTelegram()
+                }
+            )
+            SheetActionRow(
+                icon = Icons.Filled.Add,
+                label = if (clean) "새 플레이리스트" else "NEW PLAYLIST",
+                detail = "곡을 담을 목록을 하나 더 만듭니다.",
+                tint = palette.secondary,
+                onClick = {
+                    showLibraryMore = false
+                    onCreatePlaylist()
+                }
+            )
+            SheetActionRow(
+                icon = Icons.Filled.VolumeUp,
+                label = "오디오 출력",
+                detail = "Bluetooth·USB·Cast 출력을 고릅니다.",
+                tint = palette.secondary,
+                trailing = { AudioOutputButton() }
+            )
+            TextButton(onClick = { showLibraryMore = false }, modifier = Modifier.fillMaxWidth()) {
+                Text("닫기", color = Muted)
             }
         }
     }
@@ -4036,7 +4102,9 @@ private fun LibraryTrackRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(if (isCurrent) Color.White.copy(alpha = 0.055f) else Color.Transparent)
-            .clickable(onClick = onPlay)
+            // One tap plays; tapping the song that is already playing opens the player instead of
+            // restarting it from zero behind the listener's back.
+            .clickable { if (isCurrent && isPlaying) onOpenPlayer() else onPlay() }
             .padding(horizontal = 4.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -4048,9 +4116,7 @@ private fun LibraryTrackRow(
             modifier = Modifier.width(20.dp),
             textAlign = TextAlign.Center
         )
-        Box(Modifier.clickable(onClick = onOpenPlayer)) {
-            TrackThumbnail(track = track, isCurrent = isCurrent, accent = accent)
-        }
+        TrackThumbnail(track = track, isCurrent = isCurrent, accent = accent)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -4155,7 +4221,9 @@ private fun ScheduleScreen(
     data: AppData,
     onAddSchedule: (Station) -> Unit,
     onDeleteSchedule: (ScheduledPlay) -> Unit,
-    onPickStation: () -> Unit
+    onPickStation: () -> Unit,
+    notice: String?,
+    onNoticeShown: () -> Unit
 ) {
     Column(modifier.fillMaxSize().filmGrain().padding(horizontal = 18.dp)) {
         val clean = LocalThemePalette.current.theme == VisualTheme.CLEAN
@@ -4210,9 +4278,12 @@ private fun ScheduleScreen(
                 }
             }
         }
+        notice?.let { message ->
+            TextButton(onClick = onNoticeShown, modifier = Modifier.fillMaxWidth()) {
+                Text(message, color = Accent, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
-    // The station picker is owned by the app root so the selected station remains available to the alarm creator.
-    if (data.schedules.isEmpty() && data.stations.isEmpty()) Unit
 }
 
 @Composable
@@ -4222,7 +4293,6 @@ private fun SettingsScreen(
     selectedTheme: VisualTheme,
     onThemeChanged: (VisualTheme) -> Unit,
     onFadeChanged: (Int) -> Unit,
-    onRoutePicker: () -> Unit,
     repairTags: Boolean,
     eqSupported: Boolean,
     onRepairTagsChanged: (Boolean) -> Unit,
@@ -4282,8 +4352,15 @@ private fun SettingsScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     AudioOutputButton()
                     Spacer(Modifier.width(10.dp))
-                    Text("출력 장치 선택", color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    TextButton(onClick = onRoutePicker) { Text("도움말", maxLines = 1) }
+                    Text(
+                        "출력 장치 선택",
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 Divider(color = if (clean) Color.White.copy(alpha = 0.1f) else OutlineColor)
                 Text(if (clean) "지원 형식 및 기능" else "SUPPORTED AUDIO", color = TextPrimary, fontWeight = FontWeight.Bold)

@@ -144,7 +144,20 @@ internal fun TelegramSavedMessagesDialog(
         }
         state.error?.let { Text(it, color = danger, fontSize = 11.5.sp, lineHeight = 16.sp) }
         localError?.let { Text(it, color = danger, fontSize = 11.5.sp, lineHeight = 16.sp) }
-        localMessage?.takeIf { it.isNotBlank() }?.let { Text(it, color = accent, fontSize = 11.5.sp, lineHeight = 16.sp) }
+        localMessage?.takeIf { it.isNotBlank() }?.let { message ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .glass(shape = RoundedCornerShape(14.dp), tint = accent, tintAlpha = 0.06f, strokeAlpha = 0.18f)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(8.dp).background(accent, RoundedCornerShape(4.dp)))
+                Spacer(Modifier.width(9.dp))
+                Text(message, color = TextPrimary, fontSize = 11.sp, lineHeight = 15.sp)
+            }
+        }
 
         when (state.step) {
             TelegramAuthStep.API_CREDENTIALS -> {

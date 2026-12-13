@@ -12,6 +12,12 @@ class CrossfadeRuntimeTest {
         assertTrue(crossfadePromotionReady(1, 1, "next", "next", Player.STATE_READY))
     }
 
+    @Test fun crossfadeWindowAnchorsToReadyPositionAndNeverExceedsTrackEnd() {
+        assertEquals(CrossfadeFadeWindow(9_200L, 800L), crossfadeFadeWindow(9_200L, 10_000L, 3_000L))
+        assertEquals(CrossfadeFadeWindow(5_000L, 3_000L), crossfadeFadeWindow(5_000L, 10_000L, 3_000L))
+        assertEquals(null, crossfadeFadeWindow(10_000L, 10_000L, 3_000L))
+    }
+
     @Test fun gatesUnsupportedTransitionsAndPreparesShadowMuted() {
         val runtime = CrossfadeRuntime()
         assertTrue(runtime.prepare("a", "b", false, true, false, false).isEmpty())

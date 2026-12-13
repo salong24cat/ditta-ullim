@@ -173,10 +173,14 @@ class ScheduledPlaybackService : MediaLibraryService() {
             override fun onPlayerError(error: PlaybackException) {
                 val mediaId = castPlayer?.currentMediaItem?.mediaId
                 val alarmId = activeMorningAlarmId
-                if (alarmId != null && pendingMorningAlarmId == null && mediaId?.let { it in morningAlarmMediaIds } == true) {
+                if (alarmId != null && mediaId?.let { it in morningAlarmMediaIds } == true) {
+                    pendingMorningAlarmId = null
                     activeMorningAlarmId = null
                     morningAlarmMediaIds = emptySet()
+                    morningStartupJob?.cancel()
+                    morningStartupJob = null
                     notifyMorningAlarmFailure(this@ScheduledPlaybackService, alarmId, "기상 알람을 재생하지 못했습니다. 네트워크와 파일 접근 권한을 확인하세요.")
+                    AppStorage(this@ScheduledPlaybackService).removeMorningAlarm(alarmId)
                 }
                 val player = castPlayer ?: return
                 val currentMediaId = player.currentMediaItem?.mediaId ?: return

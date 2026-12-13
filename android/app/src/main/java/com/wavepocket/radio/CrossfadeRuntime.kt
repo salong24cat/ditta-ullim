@@ -18,6 +18,13 @@ internal fun crossfadePromotionReady(
     playbackState: Int
 ): Boolean = currentIndex == expectedIndex && currentMediaId == incomingMediaId && playbackState == Player.STATE_READY
 
+internal data class CrossfadeFadeWindow(val startPositionMs: Long, val durationMs: Long)
+
+internal fun crossfadeFadeWindow(currentPositionMs: Long, trackDurationMs: Long, configuredDurationMs: Long): CrossfadeFadeWindow? {
+    if (currentPositionMs < 0L || trackDurationMs <= currentPositionMs || configuredDurationMs <= 0L) return null
+    return CrossfadeFadeWindow(currentPositionMs, minOf(configuredDurationMs, trackDurationMs - currentPositionMs))
+}
+
 /**
  * Side-effect-free coordinator for a local two-player crossfade. Kept for deterministic policy
  * tests; [LocalCrossfadeController] below is the executable integration layer.
@@ -125,6 +132,7 @@ internal class LocalCrossfadeController(
     private var incomingId: String? = null
     private var fadeDurationMs = 0L
     private var fadeStartPositionMs = 0L
+    private var fadeHasStarted = false
     private var lastMainGain = 1f
     private var lastShadowGain = 0f
     private var ignoredDiscontinuity = false
@@ -226,6 +234,15 @@ internal class LocalCrossfadeController(
             return
         }
         if (main.currentPosition < startAt) return
+        if (!fadeHasStarted) {
+            val window = crossfadeFadeWindow(main.currentPosition, duration, fadeDurationMs) ?: run {
+                cancelAndRestore()
+                return
+            }
+            fadeStartPositionMs = window.startPositionMs
+            fadeDurationMs = window.durationMs
+            fadeHasStarted = true
+        }
         if (!sh.isPlaying) sh.play()
         val elapsed = (main.currentPosition - fadeStartPositionMs).coerceIn(0L, fadeDurationMs)
         val progress = elapsed.toFloat() / fadeDurationMs.coerceAtLeast(1L)
@@ -250,6 +267,7 @@ internal class LocalCrossfadeController(
         expectedIndex = nextIndex
         fadeDurationMs = duration
         fadeStartPositionMs = startAt
+        fadeHasStarted = false
         fresh.addListener(shadowListener)
         lastMainGain = 1f
         lastShadowGain = 0f

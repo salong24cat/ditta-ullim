@@ -32,6 +32,22 @@ class CastQueueBatchingTest {
         assertEquals((0..24).toList(), reconstructStartingAt(24, 25))
     }
 
+    @Test
+    fun onlyLargeRemoteCastTransfersUseTheChunkedQueuePath() {
+        assertTrue(requiresChunkedCastQueueLoad(isRemoteCastPlayer = true, itemCount = CAST_QUEUE_BATCH_SIZE + 1))
+        assertEquals(false, requiresChunkedCastQueueLoad(isRemoteCastPlayer = true, itemCount = CAST_QUEUE_BATCH_SIZE))
+        assertEquals(false, requiresChunkedCastQueueLoad(isRemoteCastPlayer = false, itemCount = CAST_QUEUE_BATCH_SIZE + 1))
+    }
+
+    @Test
+    fun castQueueBatchesPreserveOrderForEverySelectionInMediumQueues() {
+        for (itemCount in 2..40) {
+            for (selectedIndex in 0 until itemCount) {
+                assertEquals((0 until itemCount).toList(), reconstructStartingAt(selectedIndex, itemCount))
+            }
+        }
+    }
+
     private fun reconstructStartingAt(selectedIndex: Int, itemCount: Int): List<Int> {
         val queue = mutableListOf(selectedIndex)
         castQueueInsertionPlan(itemCount, selectedIndex).forEach { batch ->

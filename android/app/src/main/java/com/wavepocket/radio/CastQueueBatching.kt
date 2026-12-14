@@ -4,6 +4,10 @@ package com.wavepocket.radio
 internal const val CAST_QUEUE_BATCH_SIZE = 10
 internal const val CAST_QUEUE_SETTLE_DELAY_MS = 5_000L
 
+/** Only large transfers to a remote Cast player need the incremental queue-load path. */
+internal fun requiresChunkedCastQueueLoad(isRemoteCastPlayer: Boolean, itemCount: Int): Boolean =
+    isRemoteCastPlayer && itemCount > CAST_QUEUE_BATCH_SIZE
+
 /** An ordered queue insertion; the initial Cast load contains the selected item and nearby tracks. */
 internal data class CastQueueInsertionBatch(
     val insertIndex: Int,

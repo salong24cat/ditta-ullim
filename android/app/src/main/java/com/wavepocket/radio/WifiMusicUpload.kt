@@ -90,6 +90,89 @@ class WifiMusicUploadServer(
         private set
     val url: String? get() = address?.let { "http://$it:$port/?t=$token" }
 
+    @Synchronized
+    @Throws(IOException::class)
+    fun start(): String {
+        check(!closed.get()) { "업로드 세션이 종료되었습니다. 새 세션을 시작하세요." }
+        url?.let { return it }
+        val ip = findWifiIpv4(appContext) ?: throw IOException("사용 가능한 Wi-Fi IPv4 주소가 없습니다. 휴대전화를 Wi-Fi에 연결한 뒤 다시 시도하세요.")
+        val socket = ServerSocket()
+        try {
+            socket.reuseAddress = false
+            socket.bind(java.net.InetSocketAddress(ip, 0), 4)
+            server = socket
+            address = ip.hostAddress
+            port = socket.localPort
+            acceptThread = Thread({ acceptLoop(socket) }, "wifi-music-upload-accept").apply { isDaemon = true; start() }
+            return requireNotNull(url)
+        } catch (e: Exception) {
+            socket.close()
+            address = null
+            port = 0
+            throw IOException("Wi-Fi 업로드 서버를 시작할 수 없습니다: ${e.message ?: e.javaClass.simpleName}", e)
+        }
+    }
+
+    private fun acceptLoop(listener: ServerSocket) {
+        while (!closed.get()) {
+            try {
+                val client = listener.accept()
+                synchronized(clients) {
+                    if (closed.get()) {
+                        client.close()
+                        break
+                    }
+                    clients.add(client)
+                    try {
+                        worker.execute { try { client.use { handle(it) } } finally { clients.remove(client) } }
+                    } catch (_: RejectedExecutionException) {
+                        clients.remove(client)
+                        try { client.close() } catch (_: Exception) { }
+                    }
+                }
+            } catch (_: SocketException) {
+                if (!closed.get()) onFailure("Wi-Fi 업로드 서버가 예기치 않게 중지되었습니다.")
+                break
+            } catch (e: IOException) {
+                if (!closed.get()) onFailure("업로드 연결 실패: ${e.message}")
+            }
+        }
+    }
+
+    private fun handle(socket: Socket) {
+        socket.soTimeout = 30_000
+        val input = BufferedInputStream(socket.getInputStream())
+        val output = BufferedOutputStream(socket.getOutputStream())
+        try {
+            val requestLine = readLine(input, 4096) ?: return
+            val parts = requestLine.split(' ', limit = 3)
+            if (parts.size != 3 || !parts[2].startsWith("HTTP/1.")) { respond(output, 400, "잘못된 요청입니다."); return }
+            val headers = linkedMapOf<String, String>()
+            var totalHeaderBytes = 0
+            while (true) {
+                val line = readLine(input, 8192) ?: run { respond(output, 400, "요청 헤더가 올바르지 않습니다."); return }
+                totalHeaderBytes += line.length
+                if (totalHeaderBytes > 24_576) { respond(output, 431, "요청 헤더가 너무 큽니다."); return }
+                if (line.isEmpty()) break
+                val colon = line.indexOf(':')
+                if (colon <= 0) { respond(output, 400, "요청 헤더가 올바르지 않습니다."); return }
+                headers[line.substring(0, colon).trim().lowercase(Locale.ROOT)] = line.substring(colon + 1).trim()
+            }
+            val target = parts[1]
+            val path = target.substringBefore('?')
+            val queryToken = target.substringAfter("?t=", "").substringBefore('&')
+            val supplied = headers["x-upload-token"] ?: queryToken
+            if (!constantTimeEquals(token, supplied)) { respond(output, 401, "세션 토큰이 필요합니다."); return }
+            when {
+                parts[0] == "GET" && path == "/" -> respond(output, 200, uploadPage(), "text/html; charset=utf-8")
+                parts[0] == "POST" && path == "/upload" -> receiveUpload(input, output, headers)
+                else -> respond(output, 404, "요청한 경로를 찾을 수 없습니다.")
+            }
+        } catch (e: Exception) {
+            try { respond(output, 400, "요청 처리 실패: ${e.message ?: "잘못된 요청입니다."}") } catch (_: Exception) { }
+        }
+    }
+
     private fun receiveUpload(input: BufferedInputStream, output: BufferedOutputStream, headers: Map<String, String>) {
         if (!headers["transfer-encoding"].isNullOrBlank()) { respond(output, 411, "Content-Length 헤더가 필요합니다."); return }
         val length = headers["content-length"]?.toLongOrNull()
@@ -134,89 +217,6 @@ class WifiMusicUploadServer(
             try { respond(output, 503, message) } catch (_: Exception) { }
         } finally {
             synchronized(storageLock) { reservedUploadBytes = (reservedUploadBytes - length).coerceAtLeast(0L) }
-        }
-    }
-
-    private fun handle(socket: Socket) {
-        socket.soTimeout = 30_000
-        val input = BufferedInputStream(socket.getInputStream())
-        val output = BufferedOutputStream(socket.getOutputStream())
-        try {
-            val requestLine = readLine(input, 4096) ?: return
-            val parts = requestLine.split(' ', limit = 3)
-            if (parts.size != 3 || !parts[2].startsWith("HTTP/1.")) { respond(output, 400, "잘못된 요청입니다."); return }
-            val headers = linkedMapOf<String, String>()
-            var totalHeaderBytes = 0
-            while (true) {
-                val line = readLine(input, 8192) ?: run { respond(output, 400, "요청 헤더가 올바르지 않습니다."); return }
-                totalHeaderBytes += line.length
-                if (totalHeaderBytes > 24_576) { respond(output, 431, "요청 헤더가 너무 큽니다."); return }
-                if (line.isEmpty()) break
-                val colon = line.indexOf(':')
-                if (colon <= 0) { respond(output, 400, "요청 헤더가 올바르지 않습니다."); return }
-                headers[line.substring(0, colon).trim().lowercase(Locale.ROOT)] = line.substring(colon + 1).trim()
-            }
-            val target = parts[1]
-            val path = target.substringBefore('?')
-            val queryToken = target.substringAfter("?t=", "").substringBefore('&')
-            val supplied = headers["x-upload-token"] ?: queryToken
-            if (!constantTimeEquals(token, supplied)) { respond(output, 401, "세션 토큰이 필요합니다."); return }
-            when {
-                parts[0] == "GET" && path == "/" -> respond(output, 200, uploadPage(), "text/html; charset=utf-8")
-                parts[0] == "POST" && path == "/upload" -> receiveUpload(input, output, headers)
-                else -> respond(output, 404, "요청한 경로를 찾을 수 없습니다.")
-            }
-        } catch (e: Exception) {
-            try { respond(output, 400, "요청 처리 실패: ${e.message ?: "잘못된 요청입니다."}") } catch (_: Exception) { }
-        }
-    }
-
-    private fun acceptLoop(listener: ServerSocket) {
-        while (!closed.get()) {
-            try {
-                val client = listener.accept()
-                synchronized(clients) {
-                    if (closed.get()) {
-                        client.close()
-                        break
-                    }
-                    clients.add(client)
-                    try {
-                        worker.execute { try { client.use { handle(it) } } finally { clients.remove(client) } }
-                    } catch (_: RejectedExecutionException) {
-                        clients.remove(client)
-                        try { client.close() } catch (_: Exception) { }
-                    }
-                }
-            } catch (_: SocketException) {
-                if (!closed.get()) onFailure("Wi-Fi 업로드 서버가 예기치 않게 중지되었습니다.")
-                break
-            } catch (e: IOException) {
-                if (!closed.get()) onFailure("업로드 연결 실패: ${e.message}")
-            }
-        }
-    }
-
-    @Synchronized
-    @Throws(IOException::class)
-    fun start(): String {
-        check(!closed.get()) { "업로드 세션이 종료되었습니다. 새 세션을 시작하세요." }
-        url?.let { return it }
-        val ip = findWifiIpv4(appContext) ?: throw IOException("사용 가능한 Wi-Fi IPv4 주소가 없습니다. 휴대전화를 Wi-Fi에 연결한 뒤 다시 시도하세요.")
-        val socket = ServerSocket()
-        try {
-            socket.reuseAddress = false
-            socket.bind(java.net.InetSocketAddress(ip, 0), 4)
-            server = socket
-            address = ip.hostAddress
-            port = socket.localPort
-            acceptThread = Thread({ acceptLoop(socket) }, "wifi-music-upload-accept").apply { isDaemon = true; start() }
-            return requireNotNull(url)
-        } catch (e: Exception) {
-            socket.close()
-            address = null
-            port = 0
-            throw IOException("Wi-Fi 업로드 서버를 시작할 수 없습니다: ${e.message ?: e.javaClass.simpleName}", e)
         }
     }
 
@@ -388,50 +388,49 @@ fun WifiMusicUploadSheet(onDismiss: () -> Unit, onUploaded: (File) -> Unit) {
                 )
                 GlassPill(
                     onClick = {
-                    if (starting) return@GlassPill
-                    starting = true; error = null
-                    scope.launch(Dispatchers.IO) {
-                        try {
-                            val created = WifiMusicUploadServer(context, onSaved = { file ->
-                                val done = CountDownLatch(1)
-                                val failure = AtomicReference<Throwable?>(null)
-                                scope.launch(Dispatchers.Main) {
-                                    try { onUploaded(file); uploaded.add(file) } catch (t: Throwable) { failure.set(t) } finally { done.countDown() }
+                        if (starting) return@GlassPill
+                        starting = true; error = null
+                        scope.launch(Dispatchers.IO) {
+                            try {
+                                val created = WifiMusicUploadServer(context, onSaved = { file ->
+                                    val done = CountDownLatch(1)
+                                    val failure = AtomicReference<Throwable?>(null)
+                                    scope.launch(Dispatchers.Main) {
+                                        try { onUploaded(file); uploaded.add(file) } catch (t: Throwable) { failure.set(t) } finally { done.countDown() }
+                                    }
+                                    if (!done.await(60, TimeUnit.SECONDS)) throw IOException("앱 라이브러리 등록 시간이 초과되었습니다.")
+                                    failure.get()?.let { throw IOException("앱 라이브러리에 등록하지 못했습니다.", it) }
+                                }, onFailure = { message -> scope.launch(Dispatchers.Main) { if (!disposed.get()) error = message } })
+                                ownedServer.set(created)
+                                if (disposed.get()) {
+                                    ownedServer.getAndSet(null)?.close()
+                                    return@launch
                                 }
-                                if (!done.await(60, TimeUnit.SECONDS)) throw IOException("앱 라이브러리 등록 시간이 초과되었습니다.")
-                                failure.get()?.let { throw IOException("앱 라이브러리에 등록하지 못했습니다.", it) }
-                            }, onFailure = { message -> scope.launch(Dispatchers.Main) { if (!disposed.get()) error = message } })
-                            ownedServer.set(created)
-                            if (disposed.get()) {
+                                val started = created.start()
+                                // Check outside the cancellable Compose scope: its continuation may never run after dismissal.
+                                if (disposed.get()) {
+                                    created.close()
+                                } else {
+                                    scope.launch(Dispatchers.Main) {
+                                        if (disposed.get()) created.close() else { server = created; url = started }
+                                        starting = false
+                                    }
+                                }
+                            } catch (e: Exception) {
                                 ownedServer.getAndSet(null)?.close()
-                                return@launch
+                                scope.launch(Dispatchers.Main) { error = e.message ?: "업로드 서버를 시작할 수 없습니다."; starting = false }
                             }
-                            val started = created.start()
-                            // Check outside the cancellable Compose scope: its continuation may never run after dismissal.
-                            if (disposed.get()) {
-                                created.close()
-                            } else {
-                                scope.launch(Dispatchers.Main) {
-                                    if (disposed.get()) created.close() else { server = created; url = started }
-                                    starting = false
-                                }
-                            }
-                        } catch (e: Exception) {
-                            ownedServer.getAndSet(null)?.close()
-                            scope.launch(Dispatchers.Main) { error = e.message ?: "업로드 서버를 시작할 수 없습니다."; starting = false }
                         }
-                    }
-                },
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     emphasized = !starting,
                     enabled = !starting
                 ) {
                     Text(
                         if (starting) "시작 중…" else "업로드 세션 시작",
-                        color = if (!starting) Color(0xFF06070C) else Muted,
+                        color = if (starting) Muted else Color(0xFF06070C),
                         fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }

@@ -62,7 +62,8 @@ internal fun LiveAudioWaveform(
     }
     LaunchedEffect(isPlaying, isCasting, refreshHz) {
         while (true) {
-            available = ListeningAudioSettings.pcmAvailable && ListeningAudioSettings.audioSessionId > 0 && !isCasting
+            val fresh = isPlaying && isPcmFresh(System.nanoTime(), ListeningAudioSettings.lastPcmBufferNanos)
+            available = ListeningAudioSettings.pcmOptIn && ListeningAudioSettings.pcmAvailable && fresh && ListeningAudioSettings.audioSessionId > 0 && !isCasting
             bars = if (isPlaying && available) ListeningAudioSettings.levels.copyOf() else FloatArray(28)
             delay(1_000L / refreshHz)
         }
@@ -87,6 +88,7 @@ internal fun LiveAudioWaveform(
             Text(
                 when {
                     isCasting -> "Cast 수신기에서는 파형을 표시할 수 없습니다"
+                    !ListeningAudioSettings.pcmOptIn -> "실험적 PCM 오디오 처리를 켜면 지원되는 로컬 재생에서 파형을 표시합니다"
                     ListeningAudioSettings.audioSessionId == 0 -> "실시간 파형은 로컬 재생을 시작하면 나타납니다"
                     else -> "현재 출력 형식은 실시간 파형을 지원하지 않습니다"
                 },
@@ -103,6 +105,7 @@ internal fun LiveAudioWaveform(
 @Composable
 internal fun ListeningAudioDialog(isCasting: Boolean, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    var pcmOptIn by remember { mutableStateOf(ListeningAudioSettings.pcmOptIn) }
     var normalized by remember { mutableStateOf(ListeningAudioSettings.normalize) }
     var mono by remember { mutableStateOf(ListeningAudioSettings.mono) }
     var balance by remember { mutableFloatStateOf(ListeningAudioSettings.balance) }
@@ -120,6 +123,29 @@ internal fun ListeningAudioDialog(isCasting: Boolean, onDismiss: () -> Unit) {
             lineHeight = 16.sp,
             modifier = Modifier.padding(top = 3.dp)
         )
+        SheetSectionLabel("오디오 처리")
+        Row(
+            Modifier.fillMaxWidth().glass(shape = RoundedCornerShape(16.dp), tintAlpha = 0.05f, strokeAlpha = 0.16f).padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("실험적 PCM 처리 사용", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("16-bit 모노·스테레오에만 적용 · 다채널 음원은 원본 그대로", color = Muted, fontSize = 10.5.sp)
+            }
+            Switch(checked = pcmOptIn, onCheckedChange = {
+                pcmOptIn = it
+                ListeningAudioSettings.pcmOptIn = it
+                ListeningAudioSettings.save(context)
+            }, colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF06070C), checkedTrackColor = SecondaryAccent))
+        }
+        Text(
+            if (pcmOptIn) "켜져 있습니다. 설정의 ‘디따울림 종료’로 앱을 다시 열면 바꾼 값이 반영됩니다."
+            else "켜면 실시간 파형·음량 평준화·모노·밸런스가 적용됩니다. 저장된 값은 유지되고, 켠 뒤 설정의 ‘디따울림 종료’로 앱을 다시 열어야 반영됩니다.",
+            color = Muted,
+            fontSize = 10.5.sp,
+            lineHeight = 15.sp,
+            modifier = Modifier.padding(top = 6.dp)
+        )
         SheetSectionLabel("음량")
         Row(
             Modifier.fillMaxWidth()
@@ -133,6 +159,7 @@ internal fun ListeningAudioDialog(isCasting: Boolean, onDismiss: () -> Unit) {
             }
             Switch(
                 checked = normalized,
+                enabled = pcmOptIn,
                 onCheckedChange = { normalized = it; ListeningAudioSettings.normalize = it; ListeningAudioSettings.save(context) },
                 colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF06070C), checkedTrackColor = SecondaryAccent)
             )
@@ -150,6 +177,7 @@ internal fun ListeningAudioDialog(isCasting: Boolean, onDismiss: () -> Unit) {
             }
             Switch(
                 checked = mono,
+                enabled = pcmOptIn,
                 onCheckedChange = { mono = it; ListeningAudioSettings.mono = it; ListeningAudioSettings.save(context) },
                 colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF06070C), checkedTrackColor = SecondaryAccent)
             )
@@ -162,6 +190,7 @@ internal fun ListeningAudioDialog(isCasting: Boolean, onDismiss: () -> Unit) {
         ) {
             Slider(
                 value = balance,
+                enabled = pcmOptIn,
                 onValueChange = { balance = it; ListeningAudioSettings.balance = it; ListeningAudioSettings.save(context) },
                 valueRange = -1f..1f,
                 colors = SliderDefaults.colors(
@@ -173,7 +202,7 @@ internal fun ListeningAudioDialog(isCasting: Boolean, onDismiss: () -> Unit) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("왼쪽", color = Muted, fontSize = 10.sp)
                 Text(
-                    if (abs(balance) < .05f) "중앙" else if (balance < 0) "왼쪽 ${(abs(balance) * 100).toInt()}%" else "오른쪽 ${(balance * 100).toInt()}%",
+                    if (!balance.isFinite() || abs(balance) < .05f) "중앙" else if (balance < 0) "왼쪽 ${(abs(balance) * 100).toInt()}%" else "오른쪽 ${(balance * 100).toInt()}%",
                     color = SecondaryAccent,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Bold,
@@ -181,6 +210,12 @@ internal fun ListeningAudioDialog(isCasting: Boolean, onDismiss: () -> Unit) {
                 )
                 Text("오른쪽", color = Muted, fontSize = 10.sp)
             }
+            Text(
+                "모노 음원에는 밸런스가 적용되지 않습니다",
+                color = Muted.copy(alpha = 0.85f),
+                fontSize = 9.5.sp,
+                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
+            )
         }
         SheetSectionLabel("베이스 & 공간감")
         AudioEnhancementSlider(

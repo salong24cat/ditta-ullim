@@ -20,6 +20,12 @@ FUN_DECL = re.compile(
     r"fun\s+(?:<[^>]+>\s*)?(?:[\w.]+\.)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*\("
 )
 TYPE_HEAD = re.compile(r"\b(class|interface|object)\b")
+TYPE_DECL = re.compile(
+    r"^[ \t]*"
+    r"(?:(?:private|internal|public|protected|abstract|open|sealed|data|enum|annotation|inline|value|expect|actual|companion|inner|final)\s+)*"
+    r"(?:fun\s+)?(class|interface|object)\b",
+    re.MULTILINE,
+)
 
 
 def strip_comments_and_strings(text: str) -> str:
@@ -92,6 +98,34 @@ def strip_comments_and_strings(text: str) -> str:
     return "".join(out)
 
 
+def type_body_braces(text: str):
+    """Offsets of `{` that open a class/interface/object body.
+
+    A type is recognised from the declaration line and matched to the first `{` that follows at
+    paren depth 0, so a lambda in a default parameter value (`= {}`) cannot be mistaken for it.
+    """
+    offsets = set()
+    for decl in TYPE_DECL.finditer(text):
+        start = decl.end()
+        depth = 0
+        for offset in range(start, min(len(text), start + 4000)):
+            ch = text[offset]
+            if ch in "([":
+                depth += 1
+            elif ch in ")]":
+                depth = max(0, depth - 1)
+            elif ch == "{" and depth == 0:
+                offsets.add(offset)
+                break
+            elif depth == 0 and ch in ";}":
+                break
+            elif depth == 0 and ch == "\n":
+                rest = text[offset + 1 : offset + 40].lstrip()
+                if rest and rest[0] not in ":,{(":
+                    break
+    return offsets
+
+
 def build_line_offsets(text: str):
     offsets = [0]
     for index, ch in enumerate(text):
@@ -109,6 +143,7 @@ def check_file(path: Path):
     problems = []
     stack = []  # each entry: (kind, open_offset)
     head = ""
+    type_braces = type_body_braces(cleaned)
 
     for line_index, line in enumerate(lines):
         line_start = line_offsets[line_index]
@@ -130,7 +165,7 @@ def check_file(path: Path):
                     )
         for column, ch in enumerate(line):
             if ch == "{":
-                kind = "type" if TYPE_HEAD.search(head) else "block"
+                kind = "type" if (line_start + column) in type_braces or TYPE_HEAD.search(head) else "block"
                 stack.append((kind, line_start + column))
                 head = ""
             elif ch == "}":

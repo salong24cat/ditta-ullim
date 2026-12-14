@@ -20,8 +20,6 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.analytics.AnalyticsListener
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.LibraryResult
@@ -92,15 +90,10 @@ class ScheduledPlaybackService : MediaLibraryService() {
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(SmbRoutingDataSourceFactory(DefaultDataSource.Factory(this, httpDataSourceFactory), SmbCredentialStore(this)))
         ListeningAudioSettings.load(this)
-        val renderers = object : DefaultRenderersFactory(this) {
-            override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
-                return DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(ListeningAudioProcessor()))
-                    .build()
-            }
-        }
+        // Preserve Media3's default sink unless the user explicitly opts into PCM processing.
+        val pcmOptIn = getSharedPreferences("listening_audio", MODE_PRIVATE)
+            .getBoolean("pcm_opt_in", false)
+        val renderers = ListeningAudioRenderersFactory(this, pcmOptIn)
         val localPlayer = ExoPlayer.Builder(this, renderers)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setHandleAudioBecomingNoisy(true)
@@ -120,7 +113,7 @@ class ScheduledPlaybackService : MediaLibraryService() {
         castPlayer = CastPlayer.Builder(this)
             .setLocalPlayer(localPlayer)
             .setTransferCallback { sourcePlayer, targetPlayer ->
-                if (targetPlayer is RemoteCastPlayer && sourcePlayer.mediaItemCount > CAST_QUEUE_BATCH_SIZE) {
+                if (requiresChunkedCastQueueLoad(targetPlayer is RemoteCastPlayer, sourcePlayer.mediaItemCount)) {
                     // Cast's load message has a 512 KiB ceiling. Let the activity rebuild a
                     // playable queue as small insertions after the route becomes active.
                     PlayerTransferState.fromPlayer(sourcePlayer)
@@ -218,7 +211,7 @@ class ScheduledPlaybackService : MediaLibraryService() {
             scope = serviceScope,
             mainPlayer = { castPlayer },
             createShadowPlayer = {
-                ExoPlayer.Builder(this, renderers)
+                ExoPlayer.Builder(this, ListeningAudioRenderersFactory(this, pcmOptIn, observeForUi = false))
                     .setWakeMode(C.WAKE_MODE_NETWORK)
                     .setMediaSourceFactory(mediaSourceFactory)
                     .build().apply {

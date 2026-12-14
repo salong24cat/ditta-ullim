@@ -2120,6 +2120,12 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val mediaItem = player.currentMediaItem
+                android.util.Log.e(
+                    "DittaPlayback",
+                    "Playback failed: code=${error.errorCodeName}, mediaId=${mediaItem?.mediaId}, uriScheme=${mediaItem?.localConfiguration?.uri?.scheme}",
+                    error
+                )
                 playerError = when (error.errorCode) {
                     PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
                     PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
@@ -2135,7 +2141,9 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                     PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
                     PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ->
                         "이 파일 형식을 재생할 수 없습니다. MP3·FLAC·AAC 파일인지 확인해 주세요."
-                    else -> error.localizedMessage ?: "재생 중 오류가 발생했습니다."
+                    else -> error.cause?.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?.let { "재생 엔진 오류: $it" }
+                        ?: "재생 중 오류가 발생했습니다. (${error.errorCodeName})"
                 }
                 failedTrackId = lastPlaybackRequest?.trackId
                 isPlaying = false

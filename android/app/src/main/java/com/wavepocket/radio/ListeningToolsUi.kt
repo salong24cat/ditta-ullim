@@ -139,8 +139,8 @@ internal fun ListeningAudioDialog(isCasting: Boolean, onDismiss: () -> Unit) {
             }, colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF06070C), checkedTrackColor = SecondaryAccent))
         }
         Text(
-            if (pcmOptIn) "켜져 있습니다. 설정의 ‘디따울림 종료’로 앱을 다시 열면 바꾼 값이 반영됩니다."
-            else "켜면 실시간 파형·음량 평준화·모노·밸런스가 적용됩니다. 저장된 값은 유지되고, 켠 뒤 설정의 ‘디따울림 종료’로 앱을 다시 열어야 반영됩니다.",
+            if (pcmOptIn) "PCM 사용을 선택했습니다. 설정에서 ‘디따울림 종료’ 후 다시 열어야 출력 경로가 바뀝니다. 소리가 나지 않으면 끄고 같은 방법으로 다시 여세요."
+            else "파형·평준화·모노·밸런스는 지원되는 PCM에 적용됩니다. 켜거나 끈 뒤 설정에서 ‘디따울림 종료’ 후 다시 열어야 출력 경로가 바뀝니다. 저장된 값은 유지됩니다.",
             color = Muted,
             fontSize = 10.5.sp,
             lineHeight = 15.sp,

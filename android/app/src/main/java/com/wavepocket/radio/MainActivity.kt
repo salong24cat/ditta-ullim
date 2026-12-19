@@ -3477,6 +3477,31 @@ private fun FullPlayerView(
             runCatching { android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
         }
     }
+    // PocketCass 3단 케이스 컬렉션: 이전/다음 곡 정보와 앨범 아트
+    val prevQueueIndex = if (queueCurrentIndex > 0) queueCurrentIndex - 1 else -1
+    val nextQueueIndex = if (queueCurrentIndex >= 0 && queueCurrentIndex < queueEntries.lastIndex) queueCurrentIndex + 1 else -1
+    val prevEntry = queueEntries.getOrNull(prevQueueIndex)
+    val nextEntry = queueEntries.getOrNull(nextQueueIndex)
+    val prevArtworkUri = prevEntry?.let { entry -> data.tracks.firstOrNull { it.id == entry.mediaId }?.uri }
+    val nextArtworkUri = nextEntry?.let { entry -> data.tracks.firstOrNull { it.id == entry.mediaId }?.uri }
+    val prevArtworkBitmap = rememberTrackArtwork(prevArtworkUri)
+    val nextArtworkBitmap = rememberTrackArtwork(nextArtworkUri)
+    val prevCaseCard = prevEntry?.let { entry ->
+        CassetteCard(
+            number = prevQueueIndex + 1,
+            title = entry.title,
+            artist = entry.artist,
+            artwork = prevArtworkBitmap
+        )
+    }
+    val nextCaseCard = nextEntry?.let { entry ->
+        CassetteCard(
+            number = nextQueueIndex + 1,
+            title = entry.title,
+            artist = entry.artist,
+            artwork = nextArtworkBitmap
+        )
+    }
     var artworkMode by rememberSaveable { mutableStateOf(0) }
     var showMoreActions by rememberSaveable { mutableStateOf(false) }
     var showSleepTimerOptions by rememberSaveable { mutableStateOf(false) }
@@ -3507,7 +3532,28 @@ private fun FullPlayerView(
                     .cosmicCanvas(reduceVisualWork = visualPolicy.reduceBlur || visualPolicy.reduceFilmGrain)
         ) {
             val artSize = minOf(maxWidth - 44.dp, maxHeight * 0.33f).coerceIn(120.dp, 320.dp)
-            Column(
+            if (artworkMode == 2) {
+                PocketCassScreen(
+                    title = nowTitle,
+                    artist = nowArtist.ifBlank { activeStation?.name.orEmpty() },
+                    artwork = stageArtwork,
+                    previous = prevCaseCard,
+                    next = nextCaseCard,
+                    queuePosition = queuePosition,
+                    queueCount = queueCount,
+                    progress = progress,
+                    isPlaying = isPlaying,
+                    isCasting = isCasting,
+                    onTogglePlayback = onTogglePlayback,
+                    onStop = onStop,
+                    onSkipPrevious = onSkipPrevious,
+                    onSkipNext = onSkipNext,
+                    onMore = { showMoreActions = true },
+                    onClose = onClose,
+                    onExitCassette = { artworkMode = 0 },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else Column(
                 Modifier
                     .fillMaxSize()
                     .systemBarsPadding()
@@ -3570,12 +3616,6 @@ private fun FullPlayerView(
                     when (artworkMode) {
                         1 -> LpTurntableView(
                             artwork = stageArtwork,
-                            isPlaying = isPlaying,
-                            accent = palette.accent,
-                            secondary = palette.secondary,
-                            modifier = Modifier.fillMaxSize().padding(10.dp)
-                        )
-                        2 -> CassetteDeckView(
                             isPlaying = isPlaying,
                             accent = palette.accent,
                             secondary = palette.secondary,

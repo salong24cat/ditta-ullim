@@ -189,6 +189,19 @@
 - **디자인 정리(1.2.7 검토)**: PCM 묶음 제목을 다른 묶음과 같은 `SheetSectionLabel`(`오디오 처리`)로 맞춰 시트 리듬을 통일하고, 카드 아래에 흩어져 있던 재시작 안내와 평준화·모노·밸런스 유지 안내를 상태에 맞는 한 문단으로 합쳤습니다. 카드 부제에는 16-bit 모노·스테레오 제한과 다채널 원본 유지, 밸런스 카드에는 모노 음원 미적용을 한 줄씩 적어 두었습니다. 이전 검토(#110)에서 줄였던 Telegram 가져오기 토스트 중복과 비활성 필 글자 톤도 새 원본 위에 다시 맞췄습니다.
 - 정적 검증: `tools/kotlin_syntax_check.py`(Kotlin 132/132 파일), `tools/kotlin_import_check.py`(132개 파일 0문제), `tools/kotlin_local_function_order.py`(0문제). 실제 Gradle 빌드는 이 환경에 JDK·Android SDK가 없어 확인하지 못했습니다.
 
+## 1.2.7 PocketCass XMAS 60 UI (2026-12-19)
+
+성훈 님과 태겸 님(#129, 싱크로율 99%)이 요청한 PocketCass XMAS 60 스타일 카세트 UI를 v1.2.7 소스 위에 구현했습니다. 기능 로직·오디오 엔진·저장 형식·권한·Android Auto·포그라운드 서비스는 그대로 두고, 재생 화면의 카세트 모드(`artworkMode == 2`)만 전용 풀스크린 화면으로 바뀝니다. `work/ditta-ullim-v127-src` 최신 v1.2.7 원본과 `ListeningToolsUi.kt` 문구까지 대조해 동기화했습니다.
+
+- **PocketCass 화면 (`PocketCassUi.kt`)**: 재생 화면에서 LP 다음 단계(기존 앨범 → LP → 테이프 전환 흐름 그대로)로 열립니다. 가로에서는 좌측 3단 케이스 컬렉션 + 우측 세로형 데크·5개 물리 버튼 2열, 세로에서는 상단 데크 + 물리 버튼, 하단 3단 케이스·트랙 컨트롤로 배치합니다.
+- **리듬 반응 스노우폴**: 밤배경(`#0D0E11~#15171A` 비네트) 위 86개 눈송이(1.6~5.4dp, 소프트 글로우·반짝임)가 낙하합니다. PCM 파형(`ListeningAudioSettings.levels`)이 살아 있으면 실제 레벨을, 아니면 96 BPM 비트 펄스(베이스 부스트 반영)로 낙하 속도·좌우 흔들림·반짝임·강조광이 실시간 반응합니다. 상태 값은 Canvas 드로잉에서만 읽어 리컴포지션을 유발하지 않습니다.
+- **카세트 데크 (`CassetteDeckView.kt`)**: 음각 다크 매트 하우징, 2중 리세스 베젤, 유리창, 대각선 반사광, 케이스 힌지 탭을 Canvas로 그립니다. 카세트는 유리창 안에서 90° 눕혀 표시하며 스킨 3종을 지원합니다 — **XMAS 60**(스모키 반투명 셸, 3단 크리스마스 트리·별·선물상자, 루돌프 썰매 실루엣, `PocketCass`/`XMAS 60`/`TYPE I NORMAL POSITION`/`SMOKE EDITION C-60`), **CHF60**(크림·레드 클래식 라벨, `A`, 눈금 자, 화살표, `CHF60`), **MIXTAPE**(기존 베이지 셸 + 민트 스트라이프 `SIDE A · DITTA MIX`). 6스포크 허브는 재생 중 리듬에 맞춰 회전하고, 좌우 테이프 감김 두께가 재생 진행률(`progress`)에 따라 실제로 변합니다. 하단 헤드 몰딩·개구부·핀치 롤러·나사 4개 포함.
+- **3단 입체 케이스 컬렉션**: 이전 곡(위)·다음 곡(아래)은 사다리꼴 원근 스파인에 `번호 | 제목 | 아티스트` 라벨, 가운데 현재 곡은 투명 플라스틱 프레임 안에 현재 앨범 아트를 카세트 J카드처럼 90° 눕혀 꽉 차게 표시합니다. 이전·다음 앨범 아트는 `ArtworkLoader`로 백그라운드 로드하며, 위/아래 스와이프·`^`/`v` 버튼이 `seekToPreviousMediaItem`/`seekToNextMediaItem`에 연결됩니다.
+- **5개 물리 메탈 버튼 바**: `⏮ ⏸/▶ ⏹ ⏭ ⏏` — 다크 건메탈 베벨·상단 하이라이트·눌림 시 1.6dp 침강 애니메이션 + 햅틱. `⏏` 짧게 누르면 스킨 순환(XMAS 60 → CHF60 → MIXTAPE), 길게 누르면 앨범 모드로 복귀. 헤더의 톱니(더보기)는 기존 더보기 시트를, 아래 화살표는 플레이어 닫기를 그대로 호출합니다.
+- **시계·Wi-Fi**: 우측 상단 실시간 `HH:mm`과 Wi-Fi 인디케이터.
+- **연동**: `FullPlayerView`에서 카세트 모드일 때만 `PocketCassScreen`을 그리고 기존 호출·콜백(`onTogglePlayback`·`onStop`·`onSkipPrevious`·`onSkipNext`·`onMore`·`onClose`)을 그대로 사용합니다. 그 밖의 화면·시트·저장·재생 로직은 바꾸지 않았습니다.
+- 정적 검증: `tools/kotlin_syntax_check.py`(Kotlin 133/133 파일), `tools/kotlin_import_check.py`(133개 파일 0문제), `tools/kotlin_local_function_order.py`(0문제), 신규·호출부 함수 시그니처 대조 통과. 실제 Gradle 빌드는 이 환경에 JDK·Android SDK가 없어 확인하지 못했습니다.
+
 ## 빌드
 
 필요한 환경은 JDK 17 이상과 Android SDK Platform 36입니다. Android Studio에서 이 폴더를 열거나 프로젝트 루트에서 실행하세요.

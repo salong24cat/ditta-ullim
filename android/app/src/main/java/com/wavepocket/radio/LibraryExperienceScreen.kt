@@ -65,6 +65,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -189,6 +190,9 @@ internal fun LibraryExperienceScreen(
     var showAutomaticMoodQueue by remember { mutableStateOf(false) }
     var showListeningStats by remember { mutableStateOf(false) }
     var showFolderBrowser by remember { mutableStateOf(false) }
+    var importPreviewEntries by remember { mutableStateOf<List<ImportPreviewEntry>?>(null) }
+    var importPreviewLoading by remember { mutableStateOf(false) }
+    var importPreviewRequestId by remember { mutableIntStateOf(0) }
     var showWifiMusicUpload by remember { mutableStateOf(false) }
     var folderBrowserError by remember { mutableStateOf<String?>(null) }
     var showAddToPlaylist by remember { mutableStateOf(false) }
@@ -216,30 +220,43 @@ internal fun LibraryExperienceScreen(
 
     LaunchedEffect(selectedPlaylistId) { currentPlaylistId = selectedPlaylistId }
 
-    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    fun beginImportPreview(findUris: () -> List<Uri>) {
+        val requestId = importPreviewRequestId + 1
+        importPreviewRequestId = requestId
+        importPreviewEntries = null
+        importPreviewLoading = true
         scope.launch {
-            val tracks = withContext(Dispatchers.IO) {
-                uris.mapNotNull { uri -> runCatching { readTrackMetadata(context, uri) }.getOrNull() }
+            val entries = withContext(Dispatchers.IO) {
+                runCatching { loadImportPreviewEntries(context, findUris(), data.tracks) }.getOrDefault(emptyList())
             }
-            onPersistTracks(tracks)
+            if (requestId == importPreviewRequestId) {
+                importPreviewEntries = entries
+                importPreviewLoading = false
+            }
         }
+    }
+
+    fun cancelImportPreview() {
+        importPreviewRequestId++
+        importPreviewEntries = null
+        importPreviewLoading = false
+    }
+
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.forEach { uri ->
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+        if (uris.isNotEmpty()) beginImportPreview { uris }
     }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
         if (treeUri != null) {
             runCatching {
                 context.contentResolver.takePersistableUriPermission(
                     treeUri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
-            scope.launch {
-                val tracks = withContext(Dispatchers.IO) {
-                    scanAudioFolder(context, treeUri).mapNotNull { uri ->
-                        runCatching { readTrackMetadata(context, uri) }.getOrNull()
-                    }
-                }
-                onPersistTracks(tracks)
-            }
+            beginImportPreview { scanAudioFolder(context, treeUri) }
         }
     }
 
@@ -465,9 +482,11 @@ internal fun LibraryExperienceScreen(
         if (losslessOnly) {
             Text(
                 "파일명·형식 정보 기준 후보 · 실제 코덱(인코딩)은 확인하지 않습니다",
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                 color = muted,
                 fontSize = 9.5.sp,
-                modifier = Modifier.padding(start = 2.dp, bottom = 2.dp)
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
@@ -518,6 +537,18 @@ internal fun LibraryExperienceScreen(
                 }
             }
         }
+    }
+
+    if (importPreviewLoading) ImportPreviewLoadingDialog(onDismiss = ::cancelImportPreview)
+    importPreviewEntries?.let { entries ->
+        ImportPreviewDialog(
+            entries = entries,
+            onDismiss = ::cancelImportPreview,
+            onConfirm = { tracks ->
+                cancelImportPreview()
+                onPersistTracks(tracks)
+            }
+        )
     }
 
     if (showImportMenu) {

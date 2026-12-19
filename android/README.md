@@ -3,7 +3,7 @@
 디따울림은 로컬 음악과 인터넷 라디오를 한곳에서 재생하는 Android 앱입니다. BitChord와 별도로 개발한 네이티브 Android 프로젝트입니다.
 
 - 앱 ID: `com.wavepocket.radio`
-- 현재 소스 버전: `1.2.8` (versionCode `37`)
+- 현재 소스 버전: `1.2.9` (versionCode `38`)
 - 최소 지원: Android 8.0 / API 26
 - 빌드 대상: Android SDK 36, JDK 17
 
@@ -13,6 +13,8 @@
 - 플레이리스트: 곡 관리, 셔플, 한 곡 반복·전체 반복, 하트 즐겨찾기, Android 공유 메뉴로 플레이리스트 정보 공유
 - FLAC 정보: 가능한 파일의 샘플레이트와 비트 깊이 표시
 - 무손실 후보 필터: 보관함의 전체·즐겨찾기·플레이리스트·앨범 곡과 검색 결과를 파일명·형식 정보 기준으로 걸러 봅니다. 파일 내용(코덱)은 검사하지 않으므로 ‘무손실 후보’로 표시합니다.
+- 가져오기 미리보기: 여러 파일이나 앨범 폴더를 추가하기 전에 이름·크기를 보여 줍니다. 파일명과 크기가 모두 같은 항목만 중복 의심으로 안내하고 기본 선택을 해제하며, 빈 파일(0바이트)은 추가할 수 없습니다.
+- 올레드 대기 화면: 재생 화면 더보기에서 검은 배경의 큰 시계·현재 곡·재생 상태를 띄웁니다. 화면을 탭하거나 뒤로 가기/종료 버튼으로 닫고, 표시 위치가 조금씩 이동합니다.
 - 인터넷 라디오: 사용자가 등록한 방송국 재생, 방송국 이름 검색, Cast 출력
 - 녹음: 직접 MP3 스트림 녹음 및 완료된 녹음 파일 내보내기. HLS/AAC 스트림 녹음은 지원하지 않습니다.
 - 예약 재생: 지정 시각에 방송 자동 재생. Android 12 이상에서는 정확한 알람을 위해 ‘알람 및 리마인더’ 접근 허용이 필요합니다. 재부팅 뒤 미래 예약을 복원합니다.
@@ -213,6 +215,17 @@
 - **레이아웃**: 데크 아래 상태·위치 줄이 들어가도록 가로·세로 데크 폭 계산에 그 높이를 반영했습니다.
 - **연동**: `FullPlayerView`의 카세트 모드(`artworkMode == 2`)에서만 `PocketCassScreen`을 그리고 기존 콜백(`onTogglePlayback`·`onStop`·`onSkipPrevious`·`onSkipNext`·`onMore`·`onClose`)을 그대로 씁니다. v1.2.8 원본의 간이 `PocketCassUi` 분기는 제거했습니다.
 - 정적 검증: `tools/kotlin_syntax_check.py`(Kotlin 135/135 파일), `tools/kotlin_import_check.py`(135개 파일 0문제), `tools/kotlin_local_function_order.py`(0문제), 호출부↔선언부 인자·suspend 위치·미사용 임포트 점검 통과. 실제 Gradle 빌드는 이 환경에 JDK·Android SDK가 없어 확인하지 못했습니다.
+
+## 1.2.9 디자인 검토·UI 통합 — 가져오기 미리보기·올레드 대기 화면 (2026-12-19)
+
+@큐가 넘긴 `1.2.9` 소스(versionCode `38`, SHA-256 `133dc76a…`, `ImportPreview.kt`·`OledStandbyView.kt`·단위 테스트 2개 포함)를 최신 기준으로 삼아, 기능 로직·재생·Cast·대기열·NAS/FTP·Telegram·권한·저장·서비스·Android Auto는 원본 그대로 두고 UI만 검토·보완했습니다.
+
+- **가져오기 미리보기**: 기기 파일 여러 개·앨범 폴더를 고르면 `ImportPreviewDialog`가 이름·크기를 먼저 보여 줍니다. 중복 의심은 이름과 크기가 모두 같을 때만 표시하고 기본 선택을 해제하되, 행 전체를 탭해 바로 다시 고를 수 있게 했습니다(체크박스 최소 터치 영역 48dp + 행 높이 52dp 이상). 상단에 `중복 의심 N곡 · 빈 파일 N개 · 읽지 못함 N곡 · 크기 확인 불가 N곡` 요약과 `전체 선택/전체 해제` 글래스 필을 두었고, 상태는 색 글자 대신 `중복 의심`·`빈 파일 · 추가 불가`·`정보를 읽지 못함` 배지로 구분합니다. 크기를 알 수 없는 파일은 회색이 아닌 안내색 `크기 확인 불가`로 표기해 0바이트로 오해하지 않게 했습니다. 목록 높이는 화면 높이의 40%(150~380dp)로 계산해 작은 화면에서 확인·취소 버튼이 화면 밖으로 밀리지 않습니다. 다이얼로그는 앱 공통 글래스 다이얼로그(`GlassDialogBase`·`glassDialogModifier`) 결로 맞췄습니다.
+- **올레드 대기 화면**: `OledStandbyView`는 순수 검정 배경에 시간·날짜·곡명·아티스트·상태(`LIVE`·`CAST`·재생 중/일시정지)를 표시합니다. 닫기 경로를 셋으로 명확히 했습니다 — ① 화면 아무 곳이나 탭(접근성 라벨 `대기 화면 종료`), ② 안드로이드 뒤로 가기(`BackHandler`), ③ 하단 `대기 화면 종료` 버튼(최소 44dp 높이·윤곽선 글래스 필). 시계 크기를 화면 폭·높이와 글꼴 배율로 계산해 작은 화면·가로 화면에서도 잘리지 않고, `systemBarsPadding`·`navigationBarsPadding`으로 상태바·내비바에 겹치지 않습니다. 번인 방지는 30초마다 네 위치(±7dp, ±5dp)로 1.4초 애니메이션 이동하며, 화면이 켜진 동안만 `keepScreenOn`을 빌리고 나갈 때 원래 값으로 되돌립니다.
+- **진입 배치**: 더보기 시트의 `올레드 대기 화면`을 한 칸짜리 칩에서 `재생` 묶음 아래 전폭 글래스 행(아이콘·제목·한 줄 설명·›)으로 바꿔, 취침 전 도구라는 성격이 드러나고 오탭이 줄었습니다.
+- **PocketCass 유지**: v1.2.9 원본의 간이 `PocketCassUi` 카드 대신 `4707718`의 PocketCass XMAS 60 화면(`PocketCassUi.kt`, `CassetteDeckView.kt`)을 그대로 유지하고, `FullPlayerView`의 `artworkMode == 2` 분기에서 `PocketCassScreen`(positionMs·durationMs·isLive 포함)을 연결했습니다. 원본이 카세트 카드에 넘기던 `progress`·`seekable`·`positionLabel` 계산은 PocketCass 쪽 실제 위치 표시가 이미 대신하므로 중복 분기를 제거했습니다.
+- **변경 파일**: `ImportPreviewUi.kt`(전면 재작성)·`OledStandbyView.kt`(전면 재작성)·`MainActivity.kt`(카세트 분기 유지·올레드 행/진입)·`LibraryExperienceScreen.kt`·`ImportPreview.kt`·테스트 2개·`app/build.gradle.kts`(38/1.2.9)·`README.md`.
+- 정적 검증: `tools/kotlin_syntax_check.py`(Kotlin 140/140 파일), `tools/kotlin_import_check.py`(140개 파일 0문제), `tools/kotlin_local_function_order.py`(0문제), 호출부↔선언부 인자 대조 통과. 실제 Gradle 빌드는 이 환경에 JDK·Android SDK가 없어 확인하지 못했습니다.
 
 ## 빌드
 

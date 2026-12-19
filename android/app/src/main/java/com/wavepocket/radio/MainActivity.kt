@@ -58,6 +58,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
@@ -197,6 +198,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -3514,6 +3516,7 @@ private fun FullPlayerView(
     var showDrivingMode by rememberSaveable { mutableStateOf(false) }
     var showSegmentBookmarks by rememberSaveable { mutableStateOf(false) }
     var showQueueDialog by rememberSaveable { mutableStateOf(false) }
+    var showOledStandby by rememberSaveable { mutableStateOf(false) }
     val ambientIsOn = ambientLevels.any { it > 0.001f }
     val queueText = when {
         queueCount > 0 && clean -> "대기열 $queuePosition / $queueCount"
@@ -3974,6 +3977,22 @@ private fun FullPlayerView(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .glass(shape = RoundedCornerShape(18.dp), tint = palette.accent, tintAlpha = 0.08f, strokeAlpha = 0.22f)
+                            .clickable { showMoreActions = false; showOledStandby = true }
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Bedtime, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(11.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("올레드 대기 화면", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("검은 배경에 시계와 현재 곡만 크게 · 탭하거나 뒤로 가기로 종료", color = Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp))
+                    }
 
                     SheetSectionLabel("음질")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -4347,6 +4366,16 @@ private fun FullPlayerView(
                     currentIndex = queueCurrentIndex,
                     onMove = onReorderQueue,
                     onDismiss = { showQueueDialog = false }
+                )
+            }
+            if (showOledStandby) {
+                OledStandbyView(
+                    title = nowTitle,
+                    artist = nowArtist,
+                    isPlaying = isPlaying,
+                    isLive = activeStation != null,
+                    isCasting = isCasting,
+                    onExit = { showOledStandby = false }
                 )
             }
         }

@@ -272,8 +272,11 @@ internal fun PocketCassScreen(
     queuePosition: Int,
     queueCount: Int,
     progress: Float,
+    positionMs: Long,
+    durationMs: Long,
     isPlaying: Boolean,
     isCasting: Boolean,
+    isLive: Boolean,
     onTogglePlayback: () -> Unit,
     onStop: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -301,6 +304,7 @@ internal fun PocketCassScreen(
     val clock = rememberClockText()
     val hasPrevious = previous != null
     val hasNext = next != null
+    val hasTrack = isPlaying || durationMs > 0L || queueCount > 0
     val indexText = if (queueCount > 0) "${queuePosition.coerceAtLeast(1)} / $queueCount" else "— / —"
     val canSkip = queueCount > 1
 
@@ -343,7 +347,12 @@ internal fun PocketCassScreen(
                         theme = theme,
                         rhythm = rhythm,
                         isPlaying = isPlaying,
+                        isCasting = isCasting,
+                        isLive = isLive,
+                        hasTrack = hasTrack,
                         progress = progress,
+                        positionMs = positionMs,
+                        durationMs = durationMs,
                         canSkip = canSkip,
                         clock = clock,
                         badge = badge,
@@ -372,7 +381,11 @@ internal fun PocketCassScreen(
                     }
                     Spacer(Modifier.height(4.dp))
                     BoxWithConstraints(Modifier.fillMaxWidth().weight(0.56f)) {
-                        val deckW = minOf(maxWidth * 0.62f, maxHeight / (1f / CASSETTE_DECK_ASPECT + 1f / TRANSPORT_BAR_ASPECT + 0.05f))
+                        val positionRowSpace = 40.dp
+                        val deckW = minOf(
+                            maxWidth * 0.62f,
+                            (maxHeight - positionRowSpace) / (1f / CASSETTE_DECK_ASPECT + 1f / TRANSPORT_BAR_ASPECT + 0.02f)
+                        )
                         Column(
                             Modifier.align(Alignment.Center).width(deckW),
                             horizontalAlignment = Alignment.CenterHorizontally
@@ -396,6 +409,17 @@ internal fun PocketCassScreen(
                                 onEject = cycleTheme,
                                 onEjectLong = onExitCassette,
                                 modifier = Modifier.fillMaxWidth().aspectRatio(TRANSPORT_BAR_ASPECT)
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            PlaybackPositionRow(
+                                isPlaying = isPlaying,
+                                isCasting = isCasting,
+                                isLive = isLive,
+                                hasTrack = hasTrack,
+                                progress = progress,
+                                positionMs = positionMs,
+                                durationMs = durationMs,
+                                modifier = Modifier.fillMaxWidth()
                             )
                             badge?.let { text ->
                                 Spacer(Modifier.height(4.dp))
@@ -496,7 +520,12 @@ private fun DeckPane(
     theme: PocketCassTheme,
     rhythm: () -> Float,
     isPlaying: Boolean,
+    isCasting: Boolean,
+    isLive: Boolean,
+    hasTrack: Boolean,
     progress: Float,
+    positionMs: Long,
+    durationMs: Long,
     canSkip: Boolean,
     clock: String,
     badge: String?,
@@ -510,7 +539,11 @@ private fun DeckPane(
 ) {
     Box(modifier.pocketPane()) {
         BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp)) {
-            val deckW = minOf(maxWidth - 46.dp, maxHeight / (1f / CASSETTE_DECK_ASPECT + 1f / TRANSPORT_BAR_ASPECT + 0.06f))
+            val positionRowSpace = 40.dp
+            val deckW = minOf(
+                maxWidth - 46.dp,
+                (maxHeight - positionRowSpace) / (1f / CASSETTE_DECK_ASPECT + 1f / TRANSPORT_BAR_ASPECT + 0.02f)
+            )
             Column(
                 Modifier.align(Alignment.Center).width(deckW),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -535,6 +568,17 @@ private fun DeckPane(
                     onEjectLong = onExitCassette,
                     modifier = Modifier.fillMaxWidth().aspectRatio(TRANSPORT_BAR_ASPECT)
                 )
+                Spacer(Modifier.height(6.dp))
+                PlaybackPositionRow(
+                    isPlaying = isPlaying,
+                    isCasting = isCasting,
+                    isLive = isLive,
+                    hasTrack = hasTrack,
+                    progress = progress,
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
             Column(Modifier.align(Alignment.TopEnd), horizontalAlignment = Alignment.End) {
                 Text(clock, color = Color(0xFFF2F3F5), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -552,6 +596,137 @@ private fun DeckPane(
                         .clip(RoundedCornerShape(50))
                         .background(Color.Black.copy(alpha = 0.5f))
                         .padding(horizontal = 10.dp, vertical = 3.dp)
+                )
+            }
+        }
+    }
+}
+
+private fun formatPocketTime(milliseconds: Long): String {
+    val totalSeconds = (milliseconds.coerceAtLeast(0L) / 1000L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+}
+
+/**
+ * 실제 재생 상태(재생 중·일시정지·정지/Cast)와 실제 재생 위치(진행률·경과/전체 시간)를
+ * 카세트 데크 아래에 표시합니다. 값은 MainActivity의 재생 상태·위치에서만 옵니다.
+ */
+@Composable
+private fun PlaybackPositionRow(
+    isPlaying: Boolean,
+    isCasting: Boolean,
+    isLive: Boolean,
+    hasTrack: Boolean,
+    progress: Float,
+    positionMs: Long,
+    durationMs: Long,
+    modifier: Modifier = Modifier
+) {
+    val seekable = durationMs > 0L
+    val fraction = if (seekable) progress.coerceIn(0f, 1f) else 0f
+    val accentColor = Accent
+    val secondaryColor = SecondaryAccent
+    val statusText = when {
+        isCasting && isPlaying -> "CAST · 재생 중"
+        isCasting -> "CAST · 일시정지"
+        isPlaying -> "재생 중"
+        hasTrack -> "일시정지"
+        else -> "정지"
+    }
+    val statusColor = if (isPlaying) accentColor else Color(0xFF9A9DA2)
+    val railHeight = 3.dp
+    Column(modifier.fillMaxWidth()) {
+        Canvas(Modifier.fillMaxWidth().height(6.dp)) {
+            val cy = size.height / 2f
+            val rail = railHeight.toPx()
+            val top = cy - rail / 2f
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.13f),
+                topLeft = Offset(0f, top),
+                size = Size(size.width, rail),
+                cornerRadius = CornerRadius(rail / 2f)
+            )
+            if (fraction > 0f) {
+                val filled = size.width * fraction
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(listOf(accentColor, secondaryColor)),
+                    topLeft = Offset(0f, top),
+                    size = Size(filled, rail),
+                    cornerRadius = CornerRadius(rail / 2f)
+                )
+                val thumbR = 2.8.dp.toPx()
+                val thumbX = if (size.width > thumbR * 2f) filled.coerceIn(thumbR, size.width - thumbR) else size.width / 2f
+                drawCircle(
+                    color = Color(0xFFF5F8FF),
+                    radius = thumbR,
+                    center = Offset(thumbX, cy)
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(statusColor)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                statusText,
+                color = statusColor,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.4.sp,
+                maxLines = 1
+            )
+            Spacer(Modifier.weight(1f))
+            when {
+                seekable -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        formatPocketTime(positionMs),
+                        color = Color(0xFFECEDEF),
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                    Text(
+                        " / ",
+                        color = Color(0xFF6E7278),
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1
+                    )
+                    Text(
+                        formatPocketTime(durationMs),
+                        color = Color(0xFF9A9DA2),
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1
+                    )
+                }
+                isLive -> Text(
+                    "LIVE · 실시간",
+                    color = secondaryColor,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp,
+                    maxLines = 1
+                )
+                else -> Text(
+                    "--:-- / --:--",
+                    color = Color(0xFF6E7278),
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1
                 )
             }
         }

@@ -48,6 +48,26 @@ class CastQueueBatchingTest {
         }
     }
 
+    @Test
+    fun largeQueueWindowsPreserveAllItemsForDifferentStartingPositions() {
+        val total = 1_003
+        val batchSize = 10
+        for (selected in listOf(0, 1, 9, 10, 501, 992, 1_001, 1_002)) {
+            for (initialCount in listOf(1, 5, 10)) {
+                val end = selected + minOf(initialCount, total - selected)
+                val queue = (selected until end).toMutableList()
+                val plan = castQueueInsertionPlan(total, selected, batchSize, initialCount)
+                plan.forEach { batch ->
+                    assertTrue(batch.itemIndices.size in 1..batchSize)
+                    assertTrue(batch.insertIndex in 0..queue.size)
+                    queue.addAll(batch.insertIndex, batch.itemIndices)
+                }
+                assertEquals((0 until total).toList(), queue)
+                assertEquals(selected, queue.indexOf(selected))
+            }
+        }
+    }
+
     private fun reconstructStartingAt(selectedIndex: Int, itemCount: Int): List<Int> {
         val queue = mutableListOf(selectedIndex)
         castQueueInsertionPlan(itemCount, selectedIndex).forEach { batch ->

@@ -178,6 +178,7 @@ internal fun LibraryExperienceScreen(
     var mode by rememberSaveable { mutableStateOf(LibraryMode.ALL) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
+    var losslessOnly by rememberSaveable { mutableStateOf(false) }
     var showImportMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showPlaylistMenu by remember { mutableStateOf(false) }
@@ -205,7 +206,12 @@ internal fun LibraryExperienceScreen(
         LibraryMode.PLAYLISTS -> playlistTracks
         LibraryMode.ALBUMS -> activeAlbum?.tracks.orEmpty()
     }
-    val displayedTracks = filterTracksForSearch(categoryTracks, query)
+    val searchedTracks = filterTracksForSearch(categoryTracks, query)
+    val displayedTracks = if (losslessOnly) filterLosslessTracks(searchedTracks) else searchedTracks
+    val displayedAlbumGroups = if (losslessOnly) albumGroups.mapNotNull { group ->
+        val tracks = filterLosslessTracks(group.tracks)
+        if (tracks.isEmpty()) null else group.copy(tracks = tracks)
+    } else albumGroups
     val isShowingAlbumList = mode == LibraryMode.ALBUMS && activeAlbum == null
 
     LaunchedEffect(selectedPlaylistId) { currentPlaylistId = selectedPlaylistId }
@@ -369,6 +375,29 @@ internal fun LibraryExperienceScreen(
                     )
                 }
             }
+            val losslessActive = losslessOnly
+            Box(
+                Modifier
+                    .glass(
+                        shape = RoundedCornerShape(50),
+                        tint = if (losslessActive) accent else Color.White,
+                        tintAlpha = if (losslessActive) 0.16f else 0.045f,
+                        strokeAlpha = if (losslessActive) 0.34f else 0.12f
+                    )
+                    .clickable {
+                        losslessOnly = !losslessOnly
+                        selectedTrackIds = emptySet()
+                    }
+                    .padding(horizontal = 13.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    "무손실 후보",
+                    color = if (losslessActive) accent else muted,
+                    fontSize = 11.sp,
+                    fontWeight = if (losslessActive) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
             Box(
                 Modifier
                     .clip(RoundedCornerShape(50))
@@ -413,7 +442,7 @@ internal fun LibraryExperienceScreen(
             }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            val count = if (isShowingAlbumList) albumGroups.size else displayedTracks.size
+            val count = if (isShowingAlbumList) displayedAlbumGroups.size else displayedTracks.size
             Text(
                 if (isShowingAlbumList) "${count}개 앨범" else "${count}곡",
                 color = muted,
@@ -433,11 +462,20 @@ internal fun LibraryExperienceScreen(
             ) { onPlayPlaylist(displayedTracks) }
         }
 
+        if (losslessOnly) {
+            Text(
+                "파일명·형식 정보 기준 후보 · 실제 코덱(인코딩)은 확인하지 않습니다",
+                color = muted,
+                fontSize = 9.5.sp,
+                modifier = Modifier.padding(start = 2.dp, bottom = 2.dp)
+            )
+        }
+
         when {
             isShowingAlbumList -> {
-                if (albumGroups.isEmpty()) EmptyLibraryCard("앨범 정보가 있는 음악을 추가하면 여기에 표시됩니다.")
+                if (displayedAlbumGroups.isEmpty()) EmptyLibraryCard(if (losslessOnly) "무손실 후보 곡이 있는 앨범이 없습니다." else "앨범 정보가 있는 음악을 추가하면 여기에 표시됩니다.")
                 else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(albumGroups, key = AlbumGroup::key) { group ->
+                    items(displayedAlbumGroups, key = AlbumGroup::key) { group ->
                         AlbumGroupRow(
                             group = group,
                             onOpen = { activeAlbumKey = group.key },
@@ -450,6 +488,7 @@ internal fun LibraryExperienceScreen(
             displayedTracks.isEmpty() -> EmptyLibraryCard(
                 when {
                     data.tracks.isEmpty() -> "상단 +에서 음악 파일이나 앨범 폴더를 추가하세요."
+                    losslessOnly -> "이 목록과 검색 조건에 맞는 무손실 후보가 없습니다. 파일명과 형식 정보를 확인해 주세요."
                     mode == LibraryMode.FAVORITES -> "곡을 길게 눌러 선택한 뒤 즐겨찾기 버튼을 사용하거나 플레이어에서 하트를 눌러 보세요."
                     query.isNotBlank() -> "제목, 아티스트, 앨범 또는 파일명을 확인해 보세요."
                     else -> "이 목록에는 아직 곡이 없습니다. 곡을 길게 눌러 플레이리스트에 담을 수 있어요."

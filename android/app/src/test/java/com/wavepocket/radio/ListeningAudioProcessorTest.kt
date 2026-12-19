@@ -100,6 +100,39 @@ class ListeningAudioProcessorTest {
         }
     }
 
+    @Test fun failedProcessingPreservesPositionedSliceAndLaterBuffersUntilFlush() {
+        val oldOptIn = ListeningAudioSettings.pcmOptIn
+        val oldMono = ListeningAudioSettings.mono
+        val oldNormalize = ListeningAudioSettings.normalize
+        val oldBalance = ListeningAudioSettings.balance
+        try {
+            ListeningAudioSettings.pcmOptIn = true
+            ListeningAudioSettings.mono = false
+            ListeningAudioSettings.normalize = false
+            ListeningAudioSettings.balance = 1f
+            val p = configuredProcessor(2)
+            p.processingFailureForTest = { throw IllegalStateException("after first frame") }
+            val audio = bytesOf(12_345, -6_789, 1_111, 2_222)
+            val input = ByteBuffer.wrap(byteArrayOf(99, 98) + audio + byteArrayOf(97, 96))
+            input.position(2)
+            input.limit(2 + audio.size)
+            p.queueInput(input)
+            assertEquals(input.limit(), input.position())
+            assertArrayEquals(audio, outputBytes(p))
+            p.processingFailureForTest = null
+            p.queueInput(shortBuffer(1_000, 500))
+            assertArrayEquals(bytesOf(1_000, 500), outputBytes(p))
+            p.flush()
+            p.queueInput(shortBuffer(1_000, 500))
+            assertArrayEquals(bytesOf(0, 500), outputBytes(p))
+        } finally {
+            ListeningAudioSettings.pcmOptIn = oldOptIn
+            ListeningAudioSettings.mono = oldMono
+            ListeningAudioSettings.normalize = oldNormalize
+            ListeningAudioSettings.balance = oldBalance
+        }
+    }
+
     @Test fun actualPcmIsTransformedAndNormalizationChangesQuietSamples() {
         val oldOptIn = ListeningAudioSettings.pcmOptIn
         val oldMono = ListeningAudioSettings.mono

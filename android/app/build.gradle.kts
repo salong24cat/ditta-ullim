@@ -16,8 +16,8 @@ android {
         applicationId = "com.wavepocket.radio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 36
-        versionName = "1.2.7"
+        versionCode = 37
+        versionName = "1.2.8"
     }
 
     buildFeatures {

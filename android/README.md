@@ -3,7 +3,7 @@
 디따울림은 로컬 음악과 인터넷 라디오를 한곳에서 재생하는 Android 앱입니다. BitChord와 별도로 개발한 네이티브 Android 프로젝트입니다.
 
 - 앱 ID: `com.wavepocket.radio`
-- 현재 소스 버전: `1.2.7` (versionCode `36`)
+- 현재 소스 버전: `1.2.8` (versionCode `37`)
 - 최소 지원: Android 8.0 / API 26
 - 빌드 대상: Android SDK 36, JDK 17
 
@@ -12,6 +12,7 @@
 - 로컬 음악 라이브러리: MP3·FLAC 등 오디오 파일 가져오기, 제목·아티스트·앨범 아트 표시, 곡명·아티스트·파일명 검색
 - 플레이리스트: 곡 관리, 셔플, 한 곡 반복·전체 반복, 하트 즐겨찾기, Android 공유 메뉴로 플레이리스트 정보 공유
 - FLAC 정보: 가능한 파일의 샘플레이트와 비트 깊이 표시
+- 무손실 후보 필터: 보관함의 전체·즐겨찾기·플레이리스트·앨범 곡과 검색 결과를 파일명·형식 정보 기준으로 걸러 봅니다. 파일 내용(코덱)은 검사하지 않으므로 ‘무손실 후보’로 표시합니다.
 - 인터넷 라디오: 사용자가 등록한 방송국 재생, 방송국 이름 검색, Cast 출력
 - 녹음: 직접 MP3 스트림 녹음 및 완료된 녹음 파일 내보내기. HLS/AAC 스트림 녹음은 지원하지 않습니다.
 - 예약 재생: 지정 시각에 방송 자동 재생. Android 12 이상에서는 정확한 알람을 위해 ‘알람 및 리마인더’ 접근 허용이 필요합니다. 재부팅 뒤 미래 예약을 복원합니다.
@@ -201,6 +202,17 @@
 - **시계·Wi-Fi**: 우측 상단 실시간 `HH:mm`과 Wi-Fi 인디케이터.
 - **연동**: `FullPlayerView`에서 카세트 모드일 때만 `PocketCassScreen`을 그리고 기존 호출·콜백(`onTogglePlayback`·`onStop`·`onSkipPrevious`·`onSkipNext`·`onMore`·`onClose`)을 그대로 사용합니다. 그 밖의 화면·시트·저장·재생 로직은 바꾸지 않았습니다.
 - 정적 검증: `tools/kotlin_syntax_check.py`(Kotlin 133/133 파일), `tools/kotlin_import_check.py`(133개 파일 0문제), `tools/kotlin_local_function_order.py`(0문제), 신규·호출부 함수 시그니처 대조 통과. 실제 Gradle 빌드는 이 환경에 JDK·Android SDK가 없어 확인하지 못했습니다.
+
+## 1.2.8 디자인 검토·UI 통합 — 무손실 후보 필터·카세트 상태·실제 위치 (2026-12-19)
+
+@큐가 넘긴 `1.2.8` 소스(versionCode `37`, SHA-256 `91bcf4b1…`, `LosslessFilter.kt`·`LosslessFilterTest.kt` 포함)를 최신 기준으로 삼아, 기능 로직·기본 재생·Cast 전환·대기열·NAS/FTP·Telegram·권한·저장·서비스·Android Auto는 원본 그대로 두고 UI만 검토·보완했습니다.
+
+- **무손실 후보 필터**: 보관함 필터 칩 `무손실 후보`를 다른 모드 칩과 같은 글래스 필 상태로 유지하고, 켜고 끌 때 보이지 않는 곡의 선택이 남지 않도록 선택 상태를 비웁니다(원본의 3줄 수정 유지). 활성 중에는 목록 위에 `파일명·형식 정보 기준 후보 · 실제 코덱(인코딩)은 확인하지 않습니다` 한 줄을 두어 WAV/AIFF 등 컨테이너 안 코덱까지 보장하지 않음을 알립니다. 라벨은 ‘확정 무손실’이 아니라 `무손실 후보`입니다.
+- **카세트 상태·실제 위치 표시**: `PocketCassScreen`에 `positionMs`·`durationMs`·`isLive`를 넘겨 데크 아래에 실제 재생 상태 점(재생 중·일시정지·정지, Cast 중에는 `CAST · 재생 중/일시정지`)과 실제 진행률 막대·경과/전체 시간(`mm:ss / mm:ss`)을 표시합니다. 위치가 없으면 `--:-- / --:--`, 라디오는 `LIVE · 실시간`입니다. 트랙 번호(`현재/전체`)는 3단 케이스 아래 트랙 행에 그대로 연결됩니다. 값은 모두 `FullPlayerView`의 `playPositionMs`·`playDurationMs`·`isPlaying`·`isCasting`·`activeStation`에서만 옵니다.
+- **PocketCass 99% UI 유지**: v1.2.8 원본 위에 `4707718`의 PocketCass XMAS 60 UI(`PocketCassUi.kt`, `CassetteDeckView.kt`)를 다시 올렸습니다. 리듬 반응 스노우폴, 스킨 3종(XMAS 60·CHF60·MIXTAPE), 3단 입체 케이스 컬렉션, 5개 물리 메탈 버튼(데크 탭/⏏ 스킨 순환, ⏏ 길게=앨범 모드 복귀)이 그대로 동작하고 v1.2.8 기능과 충돌하지 않습니다.
+- **레이아웃**: 데크 아래 상태·위치 줄이 들어가도록 가로·세로 데크 폭 계산에 그 높이를 반영했습니다.
+- **연동**: `FullPlayerView`의 카세트 모드(`artworkMode == 2`)에서만 `PocketCassScreen`을 그리고 기존 콜백(`onTogglePlayback`·`onStop`·`onSkipPrevious`·`onSkipNext`·`onMore`·`onClose`)을 그대로 씁니다. v1.2.8 원본의 간이 `PocketCassUi` 분기는 제거했습니다.
+- 정적 검증: `tools/kotlin_syntax_check.py`(Kotlin 135/135 파일), `tools/kotlin_import_check.py`(135개 파일 0문제), `tools/kotlin_local_function_order.py`(0문제), 호출부↔선언부 인자·suspend 위치·미사용 임포트 점검 통과. 실제 Gradle 빌드는 이 환경에 JDK·Android SDK가 없어 확인하지 못했습니다.
 
 ## 빌드
 

@@ -26,6 +26,54 @@ class LibrarySearchTest {
     }
 
     @Test
+    fun initialSearchMatchesTrackTitleArtistAlbumAndFileNameInOriginalOrder() {
+        val items = listOf(
+            LocalTrack(id = "title", uri = "content://x/1", title = "살랑", artist = ""),
+            LocalTrack(id = "artist", uri = "content://x/2", title = "Track", artist = "소리"),
+            LocalTrack(id = "album", uri = "content://x/3", title = "Track", artist = "", album = "새 롬"),
+            LocalTrack(id = "file", uri = "content://x/4", title = "", artist = "", fileName = "수리.flac"),
+            LocalTrack(id = "other", uri = "content://x/5", title = "Morning", artist = "")
+        )
+        assertEquals(listOf("title", "artist", "album", "file"), filterTracksForSearch(items, "ㅅㄹ").map { it.id })
+        assertEquals(listOf("title", "artist", "album", "file"), filterTracksForSearch(items, "ᄉ ᄅ").map { it.id })
+    }
+
+    @Test
+    fun initialSearchWorksForStationsAndKeepsCombinedFilters() {
+        val stations = listOf(
+            Station(id = "kr", name = "살랑 라디오", url = "https://a", genre = "Jazz", country = "KR"),
+            Station(id = "us", name = "소리 방송", url = "https://b", genre = "Jazz", country = "US"),
+            Station(id = "other", name = "서울 뉴스", url = "https://c", genre = "News", country = "KR")
+        )
+        assertEquals(listOf("kr", "us"), filterStationsForSearch(stations, "ㅅㄹ").map { it.id })
+        assertEquals(listOf("kr"), filterStations(stations, "ㅅㄹ", "jazz", "kr").map { it.id })
+    }
+
+    @Test
+    fun normalAndMixedSearchKeepLiteralSemanticsAndOrder() {
+        val stations = listOf(
+            Station(id = "one", name = "Jazz 123", url = "https://a"),
+            Station(id = "two", name = "jazz 123 live", url = "https://b"),
+            Station(id = "three", name = "살랑 A", url = "https://c")
+        )
+        assertEquals(listOf("one", "two"), filterStationsForSearch(stations, "JAZZ 123").map { it.id })
+        assertEquals(listOf("three"), filterStationsForSearch(stations, "살랑").map { it.id })
+        assertTrue(filterStationsForSearch(stations, "ㅅa").isEmpty())
+        assertTrue(filterStationsForSearch(stations, "ㄳ").isEmpty())
+    }
+
+    @Test
+    fun initialSearchDistinguishesDoubleConsonantsAndHandlesNoMatch() {
+        val stations = listOf(
+            Station(id = "double", name = "까치", url = "https://a"),
+            Station(id = "single", name = "가치", url = "https://b")
+        )
+        assertEquals(listOf("double"), filterStationsForSearch(stations, "ㄲㅊ").map { it.id })
+        assertEquals(listOf("single"), filterStationsForSearch(stations, "ㄱㅊ").map { it.id })
+        assertTrue(filterStationsForSearch(stations, "ㅁㅎ").isEmpty())
+    }
+
+    @Test
     fun stationSearchMatchesNameOnlyAndIgnoresCase() {
         val stations = listOf(
             Station(id = "jazz", name = "Seoul Jazz", url = "https://radio.example/jazz"),

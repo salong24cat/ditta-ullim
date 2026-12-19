@@ -277,6 +277,7 @@ internal fun PocketCassScreen(
     isPlaying: Boolean,
     isCasting: Boolean,
     isLive: Boolean,
+    showSnowfall: Boolean,
     onTogglePlayback: () -> Unit,
     onStop: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -461,7 +462,10 @@ internal fun PocketCassScreen(
                 }
             }
         }
-        SnowfallBackground(isPlaying = isPlaying, rhythm = rhythm, modifier = Modifier.fillMaxSize())
+        // 눈 내림 효과는 설정에서 끄면 컴포지션에서 빠져 프레임 루프와 Canvas 드로잉이 모두 멈춘다.
+        if (showSnowfall) {
+            SnowfallBackground(isPlaying = isPlaying, rhythm = rhythm, modifier = Modifier.fillMaxSize())
+        }
     }
 }
 

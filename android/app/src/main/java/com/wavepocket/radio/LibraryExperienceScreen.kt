@@ -122,6 +122,7 @@ internal fun LibraryExperienceScreen(
     onPlayPlaylist: (List<LocalTrack>) -> Unit,
     onShufflePlaylist: (List<LocalTrack>) -> Unit,
     onRemoveTrack: (String) -> Unit,
+    onReorderPlaylist: (String, List<String>, Int, Int) -> Unit,
     onDeletePlaylist: (Playlist) -> Unit,
     onPersistTracks: (List<LocalTrack>) -> Unit,
     onAddTracksNext: (List<LocalTrack>) -> Unit,
@@ -183,6 +184,7 @@ internal fun LibraryExperienceScreen(
     var showImportMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showPlaylistMenu by remember { mutableStateOf(false) }
+    var editingPlaylistId by remember { mutableStateOf<String?>(null) }
     var showM3uTransfer by remember { mutableStateOf(false) }
     var showMoodTags by remember { mutableStateOf(false) }
     var showMaintenance by remember { mutableStateOf(false) }
@@ -334,12 +336,12 @@ internal fun LibraryExperienceScreen(
                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                 singleLine = true,
                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
-                placeholder = { Text("제목·아티스트·앨범·파일명 검색", fontSize = 12.sp) },
+                placeholder = { Text("제목·가수·초성 (예: ㅅㄹ)", fontSize = 12.sp) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = muted, modifier = Modifier.size(18.dp)) },
                 trailingIcon = {
                     if (query.isNotBlank()) {
-                        IconButton(onClick = { query = "" }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Filled.Close, "검색 지우기", tint = muted, modifier = Modifier.size(16.dp))
+                        IconButton(onClick = { query = "" }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Filled.Close, "검색어 지우기", tint = muted, modifier = Modifier.size(16.dp))
                         }
                     }
                 },
@@ -356,6 +358,9 @@ internal fun LibraryExperienceScreen(
                     unfocusedPlaceholderColor = muted
                 )
             )
+            if (isShowingAlbumList) {
+                Text("앨범을 선택한 뒤 곡을 검색할 수 있어요.", color = muted, fontSize = 10.sp)
+            }
         }
 
         Row(
@@ -460,19 +465,25 @@ internal fun LibraryExperienceScreen(
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val count = if (isShowingAlbumList) displayedAlbumGroups.size else displayedTracks.size
+            val searchingTracks = !isShowingAlbumList && query.isNotBlank()
+            val categoryCount = if (losslessOnly) filterLosslessTracks(categoryTracks).size else categoryTracks.size
             Text(
-                if (isShowingAlbumList) "${count}개 앨범" else "${count}곡",
-                color = muted,
+                if (isShowingAlbumList) "${count}개 앨범" else if (searchingTracks) "$count / ${categoryCount}곡" else "${count}곡",
+                color = if (searchingTracks) accent else muted,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace
             )
             Spacer(Modifier.weight(1f))
+            if (mode == LibraryMode.PLAYLISTS && playlist != null && playlist.trackIds.size > 1) {
+                LibraryMiniAction(label = "순서 편집", icon = Icons.Filled.QueueMusic, tint = secondary, enabled = true) { editingPlaylistId = playlist.id }
+                Spacer(Modifier.width(6.dp))
+            }
             if (mode == LibraryMode.ALBUMS && activeAlbum != null && displayedTracks.isNotEmpty()) {
                 LibraryMiniAction(label = "셔플", icon = Icons.Filled.Shuffle, tint = secondary, enabled = true) { onShufflePlaylist(displayedTracks) }
                 Spacer(Modifier.width(6.dp))
             }
             LibraryMiniAction(
-                label = if (mode == LibraryMode.FAVORITES) "즐겨찾기 재생" else "전체 재생",
+                label = if (searchingTracks) "검색 결과 재생" else if (mode == LibraryMode.FAVORITES) "즐겨찾기 재생" else "전체 재생",
                 icon = Icons.Filled.PlayArrow,
                 tint = accent,
                 enabled = displayedTracks.isNotEmpty()
@@ -508,8 +519,8 @@ internal fun LibraryExperienceScreen(
                 when {
                     data.tracks.isEmpty() -> "상단 +에서 음악 파일이나 앨범 폴더를 추가하세요."
                     losslessOnly -> "이 목록과 검색 조건에 맞는 무손실 후보가 없습니다. 파일명과 형식 정보를 확인해 주세요."
+                    query.isNotBlank() -> "제목, 가수, 앨범, 파일명 또는 초성(예: ㅅㄹ)을 확인해 보세요."
                     mode == LibraryMode.FAVORITES -> "곡을 길게 눌러 선택한 뒤 즐겨찾기 버튼을 사용하거나 플레이어에서 하트를 눌러 보세요."
-                    query.isNotBlank() -> "제목, 아티스트, 앨범 또는 파일명을 확인해 보세요."
                     else -> "이 목록에는 아직 곡이 없습니다. 곡을 길게 눌러 플레이리스트에 담을 수 있어요."
                 }
             )
@@ -536,6 +547,17 @@ internal fun LibraryExperienceScreen(
                     )
                 }
             }
+        }
+    }
+
+    editingPlaylistId?.let { id ->
+        data.playlists.firstOrNull { it.id == id }?.let { editingPlaylist ->
+            PlaylistReorderDialog(
+                playlist = editingPlaylist,
+                tracks = data.tracks,
+                onMove = onReorderPlaylist,
+                onDismiss = { editingPlaylistId = null }
+            )
         }
     }
 

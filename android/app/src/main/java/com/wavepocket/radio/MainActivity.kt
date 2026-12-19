@@ -35,6 +35,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -56,6 +57,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Bedtime
@@ -138,6 +140,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -2676,6 +2682,15 @@ private fun WavePocketApp(activity: MainActivity, player: MediaController) {
                         }
                         commit(data.copy(playlists = updated))
                     },
+                    onReorderPlaylist = { playlistId, expectedIds, fromIndex, toIndex ->
+                        val current = dataState.value
+                        val reordered = reorderPlaylistSafely(current.playlists, playlistId, expectedIds, fromIndex, toIndex)
+                        if (reordered == null) {
+                            notice = "목록이 변경되어 순서를 저장하지 못했습니다. 다시 시도해 주세요."
+                        } else {
+                            commit(current.copy(playlists = reordered))
+                        }
+                    },
                     onDeletePlaylist = { playlist ->
                         if (data.playlists.size <= 1) {
                             notice = "마지막 플레이리스트는 삭제할 수 없습니다."
@@ -3504,7 +3519,10 @@ private fun FullPlayerView(
             artwork = nextArtworkBitmap
         )
     }
-    var artworkMode by rememberSaveable { mutableStateOf(0) }
+    // 기본 전체 플레이어 화면은 PocketCass(XMAS 60)다. 더보기의 모드 칩으로 앨범 아트·LP 모드로 전환할 수 있다.
+    var artworkMode by rememberSaveable { mutableStateOf(2) }
+    val pocketCassContext = LocalContext.current
+    var pocketCassSnowfall by rememberSaveable { mutableStateOf(PocketCassSettings.isSnowfallEnabled(pocketCassContext)) }
     var showMoreActions by rememberSaveable { mutableStateOf(false) }
     var showSleepTimerOptions by rememberSaveable { mutableStateOf(false) }
     var showEqualizer by rememberSaveable { mutableStateOf(false) }
@@ -3550,6 +3568,7 @@ private fun FullPlayerView(
                     isPlaying = isPlaying,
                     isCasting = isCasting,
                     isLive = activeStation != null,
+                    showSnowfall = pocketCassSnowfall,
                     onTogglePlayback = onTogglePlayback,
                     onStop = onStop,
                     onSkipPrevious = onSkipPrevious,
@@ -3992,6 +4011,42 @@ private fun FullPlayerView(
                             Text("검은 배경에 시계와 현재 곡만 크게 · 탭하거나 뒤로 가기로 종료", color = Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp))
+                    }
+
+                    SheetSectionLabel("화면")
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .toggleable(
+                                value = pocketCassSnowfall,
+                                role = Role.Switch,
+                                onValueChange = { enabled ->
+                                    pocketCassSnowfall = enabled
+                                    PocketCassSettings.setSnowfallEnabled(pocketCassContext, enabled)
+                                }
+                            )
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = "눈 내림 효과"
+                                stateDescription = if (pocketCassSnowfall) "켜짐" else "꺼짐"
+                            }
+                            .glass(shape = RoundedCornerShape(18.dp), tint = palette.accent, tintAlpha = 0.08f, strokeAlpha = 0.22f)
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                            .heightIn(min = 52.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.AcUnit, contentDescription = null, tint = if (pocketCassSnowfall) palette.accent else Muted, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(11.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("눈 내림 효과", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                if (pocketCassSnowfall) "PocketCass 화면에 눈이 내립니다 · 켜짐" else "눈 애니메이션을 멈춥니다 · 꺼짐",
+                                color = Muted,
+                                fontSize = 10.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(checked = pocketCassSnowfall, onCheckedChange = null)
                     }
 
                     SheetSectionLabel("음질")
@@ -4449,11 +4504,11 @@ private fun RadioScreen(
                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                 singleLine = true,
                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
-                placeholder = { Text("방송국 이름 검색", fontSize = 12.sp) },
+                placeholder = { Text("방송국·초성 (예: ㅅㄹ)", fontSize = 12.sp) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Muted, modifier = Modifier.size(18.dp)) },
                 trailingIcon = {
                     if (stationSearchQuery.isNotBlank()) {
-                        IconButton(onClick = { stationSearchQuery = "" }, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = { stationSearchQuery = "" }, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.Filled.Close, contentDescription = "검색어 지우기", modifier = Modifier.size(16.dp))
                         }
                     }
@@ -4534,7 +4589,7 @@ private fun RadioScreen(
                 }
             } else if (filteredStations.isEmpty()) {
                 item {
-                    Text("검색 결과가 없습니다.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 16.dp))
+                    Text("검색 결과가 없습니다. 초성은 자음만 입력해 보세요.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 16.dp))
                 }
             }
             items(filteredStations, key = { it.id }) { station ->

@@ -78,10 +78,10 @@ internal fun ImportPreviewDialog(
     val unreadableCount = entries.count { it.track == null && !it.isZeroByte }
     val unknownSizeCount = entries.count { it.sizeBytes == null }
     val issueSummary = buildList {
-        if (duplicateCount > 0) add("중복 의심 $duplicateCount곡")
-        if (zeroByteCount > 0) add("빈 파일 $zeroByteCount개")
-        if (unreadableCount > 0) add("읽지 못함 $unreadableCount곡")
-        if (unknownSizeCount > 0) add("크기 확인 불가 $unknownSizeCount곡")
+        if (duplicateCount > 0) add("중복 의심 ${duplicateCount}곡")
+        if (zeroByteCount > 0) add("빈 파일 ${zeroByteCount}개")
+        if (unreadableCount > 0) add("읽지 못함 ${unreadableCount}곡")
+        if (unknownSizeCount > 0) add("크기 확인 불가 ${unknownSizeCount}곡")
     }.joinToString(" · ")
     // 작은 화면에서도 다이얼로그가 화면을 넘지 않도록 목록 높이를 화면 높이에 맞춥니다.
     val maxListHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.40f).coerceIn(150.dp, 380.dp)
